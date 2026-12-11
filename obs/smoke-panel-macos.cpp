@@ -1,4 +1,9 @@
 #include <QApplication>
+#include <QCheckBox>
+#include <QEventLoop>
+#include <QLabel>
+#include <QTimer>
+#include <dlfcn.h>
 #include <QDockWidget>
 #include <QMainWindow>
 #include <QPointer>
@@ -13,6 +18,7 @@ extern "C" bool obs_frontend_add_dock_by_id(const char *id,const char *title,voi
     owned->setObjectName(QString::fromUtf8(id));
     owned->setWidget(static_cast<QWidget*>(view));
     window->addDockWidget(Qt::RightDockWidgetArea,owned);
+    owned->hide();
     return true;
 }
 extern "C" void obs_frontend_remove_dock(const char *id) {
@@ -37,12 +43,35 @@ int main(int argc,char **argv) {
     if (!dock || !dock->widget()) return 5;
     auto *copy=dock->findChild<QPushButton*>("listen-copy");
     if (!copy || copy->isEnabled()) return 6;
-    window->show(); dock->setFloating(true); dock->show();
-    QCoreApplication::processEvents();
+    auto *pin=dock->findChild<QCheckBox*>("listen-topmost");
+    auto *qr=dock->findChild<QLabel*>("listen-qr");
+    if (!pin || !qr || qr->size()!=QSize(270,270)) return 9;
+    auto step=[]{
+        QEventLoop loop;
+        QTimer::singleShot(300,&loop,&QEventLoop::quit);
+        loop.exec();
+    };
+    auto lib=dlopen(argv[1],RTLD_NOLOAD|RTLD_LAZY);
+    auto request=lib ? reinterpret_cast<void (*)()>(dlsym(lib,"lan_macos_panel_request_open")) : nullptr;
+    if (!request) return 10;
+    request();
+    step(); // An activation may arrive before the frontend becomes visible.
+    if (dock->isVisible() || dock->isFloating()) return 11;
+    window->show();
+    step();
     if (!dock->isWindow() || !dock->isVisible() || !dock->isFloating()) return 7;
+    pin->setChecked(true);
+    if (!dock->windowFlags().testFlag(Qt::WindowStaysOnTopHint)) return 12;
+    pin->setChecked(false);
+    if (dock->windowFlags().testFlag(Qt::WindowStaysOnTopHint)) return 13;
+    dock->close();
+    request();
+    step();
+    if (dock->isVisible()) return 14; // Do not reopen a user-dismissed dock.
+    dlclose(lib);
     obs_shutdown();
     QCoreApplication::processEvents();
     if (dock || removed!=1) return 8;
-    std::puts("Extracted ARM64 module registered, floated and removed its Qt dock with libOBS via the frontend ABI fixture");
+    std::puts("Extracted ARM64 module registered, auto-floated once and removed its Qt dock with libOBS via the frontend ABI fixture");
     return 0;
 }

@@ -24,7 +24,10 @@ No pongas RNNoise en la mezcla que sale de OBS; puede alterar la mÃºsica. El p
 
 ### Floating radio panel (Apple Silicon thin package)
 
-In OBS, open **Docks → OBS LAN Interpreter**. Drag the panel title bar out to float it.
+In OBS, open **Docks → OBS LAN Interpreter**. Drag the panel title bar out to float it. The first enabled, running Interpreter
+filter opens it floated once per OBS session, waiting for the main window; if you
+close it, reopen it from Docks. **Siempre encima** is optional and applies only
+to the detached panel.
 The panel follows the existing audio filter and does not start the radio on its own.
 The QR and listening link appear only when the current session is ready. Treat
 that link as private: anyone holding it on the LAN can listen.

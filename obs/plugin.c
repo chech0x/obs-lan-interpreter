@@ -96,6 +96,7 @@ static bool native_argos_prepare_button(obs_properties_t *props, obs_property_t 
 #ifdef OBS_LAN_MAC_DOCK
 void lan_macos_panel_install(void);
 void lan_macos_panel_remove(void);
+void lan_macos_panel_request_open(void);
 #endif
 
 void obs_module_unload(void) {
@@ -454,6 +455,12 @@ static obs_properties_t *capture_properties(void *opaque) {
 }
 
 static void capture_tick(void *opaque, float seconds) {
+#ifdef OBS_LAN_MAC_DOCK
+    struct capture_state *activation=opaque;
+    if (activation && pilot_started(activation) && obs_source_enabled(activation->source)
+        && uses_native_pilot())
+        lan_macos_panel_request_open(); /* Qt applies the request once on the main thread. */
+#endif
     struct capture_state *q = opaque;
     q->status_elapsed += seconds;
     if (q->status_elapsed < 1.0f) return;
