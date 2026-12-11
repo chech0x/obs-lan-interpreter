@@ -164,8 +164,11 @@ def live(args):
             if fixture:
                 count+=1
                 argv=list(argv)
-                argv[3]=Path(__file__).with_name("observe_speech.py")
-                env={**env,"ONLY_CI_WORKER_PID":str(work/f"worker-{count}")}
+                actual_worker=argv[3]
+                argv[3]=Path(os.environ.get("ONLY_CI_WINDOWS_OBSERVER",
+                                           Path(__file__).with_name("observe_speech.py")))
+                env={**env,"ONLY_CI_WORKER_PID":str(work/f"worker-{count}"),
+                     "ONLY_CI_WINDOWS_WORKER":str(actual_worker)}
             with (work/logname).open("ab") as log:
                 radio=Generation(argv,env,log)
             if fixture:

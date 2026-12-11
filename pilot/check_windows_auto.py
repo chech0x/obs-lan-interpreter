@@ -85,6 +85,7 @@ def main(exe, plugin, resources, voice, weights, *, thin=False):
                    OBS_LAN_FIXTURE_MODEL="base",HTTP_PROXY="http://127.0.0.1:1",HTTPS_PROXY="http://127.0.0.1:1",
                    ALL_PROXY="http://127.0.0.1:1", NO_PROXY="127.0.0.1")
         if thin:
+            env["ONLY_CI_WINDOWS_OBSERVER"]=str(Path(__file__).with_name("ci_extracted")/"observe_speech.py")
             for proxy in ("HTTP_PROXY","HTTPS_PROXY","ALL_PROXY"):
                 env.pop(proxy, None)
             assert not (resources.parent/"python").exists()
