@@ -167,9 +167,21 @@ int main(int argc,char **argv){
         fclose(f);
 #endif
     }
+    bool acknowledged = true;
+#ifdef OBS_LAN_FIXTURE_STAGED_FEED
+    /* Closing libOBS closes the companion owner pipe. Keep it open after the
+     * final PCM until the test listener validates the translated WAV, rather
+     * than assuming the first Argos load fits inside the trailing silence. */
+    const uint64_t ack_deadline = os_gettime_ns() + 30000000000ull;
+    while (!fixture_marker(argv[4], "packet-2") && os_gettime_ns() < ack_deadline)
+        os_sleep_ms(25);
+    acknowledged = fixture_marker(argv[4], "packet-2");
+    if (!acknowledged)
+        fputs("Final speech packet was not acknowledged before the fixture timeout\n", stderr);
+#endif
     fclose(in);
     obs_source_remove_audio_capture_callback(src,verify,NULL);
     obs_source_filter_remove(src,filter);obs_source_release(filter);obs_source_release(src);obs_shutdown();
     printf("OBS original verified: %llu frame(s), %u mismatched block(s)\n",(unsigned long long)nframes,differences);
-    return nframes && !differences?0:10;
+    return !acknowledged ? 22 : nframes && !differences ? 0 : 10;
 }

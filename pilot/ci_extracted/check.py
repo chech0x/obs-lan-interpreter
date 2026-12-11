@@ -49,6 +49,23 @@ def listen_closed(number):
         return probe.connect_ex(("127.0.0.1", number)) != 0
 
 
+def validate_and_acknowledge(packet, engine, acknowledgement):
+    """Test fixture release signal: a packet must pass every assertion first."""
+    assert (packet["source_lang"], packet["target_lang"],
+            packet["translation_engine"]) == ("es", "en", engine)
+    assert any(token in packet["es"].lower() for token in ("familia", "prueba"))
+    assert any(token in packet["en"].lower() for token in ("family", "test", "radio"))
+    assert packet["codec"] == "pcm-wav"
+    audio = base64.b64decode(packet["audio"], validate=True)
+    with wave.open(io.BytesIO(audio), "rb") as output:
+        assert output.getnchannels() == 1 and output.getsampwidth() == 2
+        count = output.getnframes()
+        assert 0 < count <= output.getframerate() * 10
+        assert len(output.readframes(count)) == count * 2
+    acknowledgement.touch()
+    return len(audio)
+
+
 def exercise(exe, pkg_plugin, scratch, voice, weights, *, mode="bundled", argos=False):
     import numpy as np
     import qrcode
@@ -146,20 +163,13 @@ def exercise(exe, pkg_plugin, scratch, voice, weights, *, mode="bundled", argos=
                             if not line.startswith(b"data: "):
                                 continue
                             packet = json.loads(line[6:])
-                            assert (packet["source_lang"], packet["target_lang"],
-                                    packet["translation_engine"]) == ("es", "en", engine)
-                            assert any(token in packet["es"].lower() for token in ("familia", "prueba"))
-                            assert any(token in packet["en"].lower() for token in ("family", "test", "radio"))
-                            assert packet["codec"] == "pcm-wav"
-                            audio = base64.b64decode(packet["audio"], validate=True)
-                            with wave.open(io.BytesIO(audio), "rb") as output:
-                                assert output.getnchannels() == 1 and output.getsampwidth() == 2
-                                count = output.getnframes()
-                                assert 0 < count <= output.getframerate() * 10
-                                assert len(output.readframes(count)) == count * 2
-                            print(f"Phase {phase}: authenticated and decoded English PCM WAV ({len(audio)} bytes)", flush=True)
+                            size = validate_and_acknowledge(packet, engine, controls/f"packet-{phase}")
+                            print(f"Phase {phase}: authenticated and decoded {engine} English PCM WAV "
+                                  f"({size} bytes)", flush=True)
                             return
-                        raise AssertionError("SSE closed without English packet")
+                        raise AssertionError(
+                            f"SSE closed without English packet: phase={phase} expected={engine} "
+                            f"feeder_done={(controls/f'fed-{phase}').exists()} owner_exit={owner.poll()}")
 
                 until("Initial companion did not become healthy", ready)
                 expected = io.BytesIO()
@@ -219,7 +229,7 @@ def exercise(exe, pkg_plugin, scratch, voice, weights, *, mode="bundled", argos=
                 print("Same QR+address, original PCM intact, authenticated audio across recovery, all owned children exited.", flush=True)
             except Exception:
                 for path in (fixture_log, *state.glob("native.*/native.log"),
-                             *state.glob("native.*/pilot.log")):
+                             *state.glob("native.*/pilot.log"), *state.glob("native.*/argos.log")):
                     if path.is_file():
                         detail = path.read_text(errors="replace")[-5000:]
                         safe = re.sub(r"key=[a-fA-F0-9]{32}", "key=[redacted]", detail)
