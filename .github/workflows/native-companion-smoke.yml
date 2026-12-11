@@ -27,7 +27,7 @@ jobs:
       - name: Assemble and expand a private ARM64 package; check extracted OBS/runtime loading
         shell: bash
         env:
-          OBS_LAN_CI_NATIVE_ARGOS: ${{ inputs.with_argos && '1' || '0' }}
+          OBS_LAN_CI_NATIVE_ARGOS: ${{ (github.event_name == 'push' || inputs.with_argos) && '1' || '0' }}
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
           bash pilot/check-native-ci.sh

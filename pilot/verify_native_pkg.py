@@ -20,7 +20,9 @@ def verify(expanded, version):
     options = product.find("options")
     assert options is not None and options.get("hostArchitectures") == "arm64"
     refs = product.findall("pkg-ref")
-    assert len(refs) == 1 and refs[0].get("id") == IDENTIFIER and refs[0].text == COMPONENT
+    components = [(ref.get("id"), (ref.text or "").strip().removeprefix("#"))
+                  for ref in refs if (ref.text or "").strip()]
+    assert components == [(IDENTIFIER, COMPONENT)], f"Unexpected package reference: {components!r}"
     component = expanded / COMPONENT
     info = ElementTree.parse(component / "PackageInfo").getroot()
     assert info.get("identifier") == IDENTIFIER and info.get("version") == version

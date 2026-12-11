@@ -35,6 +35,11 @@ class PackageLayout(unittest.TestCase):
     def test_matches_home_relative_obs_plugin(self):
         self.assertEqual(verify(self.expanded, "0.0.1"), self.plugin.resolve())
 
+    def test_accepts_productbuild_component_reference(self):
+        dist = self.expanded / "Distribution"
+        dist.write_text(dist.read_text().replace(f">{COMPONENT}<", f">\n  #{COMPONENT}\n<"))
+        self.assertEqual(verify(self.expanded, "0.0.1"), self.plugin.resolve())
+
     def test_rejects_system_domain(self):
         dist = self.expanded / "Distribution"
         dist.write_text(dist.read_text().replace('enable_localSystem="false"', 'enable_localSystem="true"'))

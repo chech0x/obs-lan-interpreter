@@ -119,4 +119,3 @@ if __name__ == "__main__":
     parser.add_argument("stage", type=Path)
     args = parser.parse_args()
     prepare(args.model, args.stage)
-
