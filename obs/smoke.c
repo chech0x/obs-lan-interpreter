@@ -38,7 +38,7 @@ int main(int argc, char **argv) {
     obs_source_t *source = obs_source_create("lan_interpreter_test_input", "Source", NULL, NULL);
     obs_source_t *filter = obs_source_create("lan_interpreter_capture", "Filter", NULL, NULL);
     if (!source || !filter) return 5;
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     obs_properties_t *properties = obs_source_properties(filter);
     obs_data_t *settings = obs_source_get_settings(filter);
     bool props_ok = properties &&

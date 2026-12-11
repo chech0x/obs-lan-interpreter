@@ -80,6 +80,10 @@ codesign --verify --strict "$plug"
 # The host supplies its framework search path. Match it in the headless test.
 clang -std=c11 -arch "$arch" -O2 "${includes[@]}" obs/smoke.c "$libobs" "-Wl,-rpath,$frameworks" -o "$work/smoke"
 "$work/smoke" "$bin" "$resources"
+if [[ "${OBS_LAN_MACOS_LIVE_CHECK:-0}" == 1 ]]; then
+    [[ "$arch" == arm64 ]]
+    bash pilot/check-macos.sh "$bin" "$resources" "$libobs" "$simde_include" "$work/source/$top/libobs" "$frameworks"
+fi
 
 component="$work/components/obs-lan-interpreter.pkg"
 pkgbuild --root "$payload" --install-location / --identifier "$bundle_id" --version "$marketing_version" "$component"

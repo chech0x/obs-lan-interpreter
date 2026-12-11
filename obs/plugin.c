@@ -4,6 +4,16 @@
 #include <process.h>
 #include <stdlib.h>
 #pragma comment(lib,"ws2_32.lib")
+#elif defined(__APPLE__)
+#include <arpa/inet.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <pthread.h>
+#include <stdlib.h>
+#include <sys/socket.h>
+#include <unistd.h>
 #endif
 #include <obs-module.h>
 #include <util/platform.h>
@@ -16,6 +26,10 @@ struct capture_state {
 #ifdef _WIN32
     HANDLE pilot_stop;
     HANDLE pilot_thread;
+#elif defined(__APPLE__)
+    pthread_t pilot_thread;
+    atomic_bool pilot_stop;
+    bool pilot_started;
 #endif
     obs_source_t *source;
     float status_elapsed;
@@ -97,6 +111,80 @@ static unsigned __stdcall pilot_sender(void *opaque) {
 }
 #endif
 
+#ifdef __APPLE__
+static int connect_local(struct capture_state *q, unsigned short port) {
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    int no_sigpipe = 1;
+    if (setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe, sizeof(no_sigpipe)) != 0 ||
+        fcntl(fd, F_SETFL, O_NONBLOCK) != 0) { close(fd); return -1; }
+    struct sockaddr_in a = {0};
+    a.sin_family = AF_INET; a.sin_port = htons(port); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (connect(fd, (struct sockaddr *)&a, sizeof(a)) != 0) {
+        struct pollfd p = {fd, POLLOUT, 0};
+        int err = 0;
+        socklen_t size = sizeof(err);
+        if (errno != EINPROGRESS || poll(&p, 1, 100) != 1 ||
+            getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &size) != 0 || err ||
+            atomic_load_explicit(&q->pilot_stop, memory_order_relaxed)) {
+            close(fd); return -1;
+        }
+    }
+    return fd;
+}
+
+static void *pilot_sender_macos(void *opaque) {
+    struct capture_state *q = opaque;
+    const char *s = getenv("OBS_LAN_PILOT_PCM_PORT");
+    char *end = NULL;
+    unsigned long p = s ? strtoul(s, &end, 10) : 8766;
+    if (!p || p > 65535 || (s && (end == s || *end))) return NULL;
+    struct lan_block buffer;
+    float mono[LAN_CAPTURE_BLOCK];
+    while (!atomic_load_explicit(&q->pilot_stop, memory_order_relaxed)) {
+        int fd = connect_local(q, (unsigned short)p);
+        if (fd < 0) {
+            while (pilot_take(q, &buffer)) {
+                if (atomic_load_explicit(&q->pilot_stop, memory_order_relaxed)) return NULL;
+            }
+            usleep(100000);
+            continue;
+        }
+        bool ok = true;
+        while (ok && !atomic_load_explicit(&q->pilot_stop, memory_order_relaxed)) {
+            if (!pilot_take(q, &buffer)) { usleep(8000); continue; }
+            for (uint32_t i = 0; i < buffer.frames; i++) {
+                float sample = 0;
+                for (uint32_t ch = 0; ch < buffer.channels; ch++) sample += buffer.pcm[ch][i];
+                mono[i] = sample / (float)buffer.channels;
+            }
+            const char *data = (const char *)mono;
+            size_t left = buffer.frames * sizeof(float);
+            while (left) {
+                struct pollfd f = {fd, POLLOUT, 0};
+                if (atomic_load_explicit(&q->pilot_stop, memory_order_relaxed) ||
+                    poll(&f, 1, 100) != 1 || !(f.revents & POLLOUT)) { ok = false; break; }
+                ssize_t n = send(fd, data, left, 0);
+                if (n <= 0) { ok = false; break; }
+                data += n; left -= (size_t)n;
+            }
+        }
+        close(fd);
+    }
+    return NULL;
+}
+#endif
+
+static bool pilot_started(const struct capture_state *q) {
+#ifdef _WIN32
+    return q && q->pilot_thread;
+#elif defined(__APPLE__)
+    return q && q->pilot_started;
+#else
+    (void)q;
+    return false;
+#endif
+}
 static const char *capture_name(void *type) { (void)type; return "LAN Interpreter Capture (lab)"; }
 
 static void capture_defaults(obs_data_t *settings) {
@@ -108,10 +196,10 @@ static void capture_defaults(obs_data_t *settings) {
 
 static void capture_update(void *opaque, obs_data_t *settings) {
     (void)settings;
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     struct capture_state *q = opaque;
     const char *path = getenv("OBS_LAN_PILOT_SETTINGS");
-    if (!q || !q->pilot_thread || !path || !*path) return;
+    if (!pilot_started(q) || !path || !*path) return;
     obs_data_t *data = obs_data_create();
     const char *keys[] = {"source_language", "target_language", "whisper_model", "keywords"};
     for (size_t i = 0; i < sizeof(keys)/sizeof(*keys); ++i)
@@ -125,9 +213,9 @@ static void capture_update(void *opaque, obs_data_t *settings) {
 }
 
 static bool radio_is_active(struct capture_state *q) {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     const char *path = getenv("OBS_LAN_PILOT_READY");
-    if (!q || !q->pilot_thread || !obs_source_enabled(q->source) || !path || !*path) return false;
+    if (!pilot_started(q) || !obs_source_enabled(q->source) || !path || !*path) return false;
     char *beat = os_quick_read_utf8_file(path);
     if (!beat) return false;
     char *end = NULL;
@@ -175,11 +263,15 @@ static obs_properties_t *capture_properties(void *opaque) {
     obs_property_set_long_description(keywords, "Ejemplo: ENFA, familia, Gracias al Se\xC3\xB1or. Son pistas, no sustituciones.");
     obs_property_t *model = obs_properties_add_list(p, "whisper_model", "Modelo de Whisper",
         OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
+#ifdef _WIN32
     obs_property_list_add_string(model, "Tiny", "tiny");
+#endif
     obs_property_list_add_string(model, "Base", "base");
     obs_property_list_add_string(model, "Small (recomendado)", "small");
+#ifdef _WIN32
     obs_property_list_add_string(model, "Medium", "medium");
     obs_property_list_add_string(model, "Large v3", "large-v3");
+#endif
     obs_property_t *status = obs_properties_add_button(p, "radio_status",
         radio_label(radio_is_active(opaque)), refresh_radio);
     obs_property_set_long_description(status, "Estado del servicio de radio. Pulsa para comprobarlo de nuevo.");
@@ -215,6 +307,12 @@ static void *capture_create(obs_data_t *config, obs_source_t *source) {
         if (state->pilot_stop)
             state->pilot_thread=(HANDLE)_beginthreadex(NULL,0,pilot_sender,state,0,NULL);
     }
+#elif defined(__APPLE__)
+    atomic_init(&state->pilot_stop, false);
+    const char *flag = getenv("OBS_LAN_PILOT");
+    if (flag && !strcmp(flag, "1") && state->rate == 48000) {
+        state->pilot_started = pthread_create(&state->pilot_thread, NULL, pilot_sender_macos, state) == 0;
+    }
 #endif
     capture_update(state, config);
     return state;
@@ -225,6 +323,11 @@ static void capture_destroy(void *opaque) {
     if(state->pilot_stop)SetEvent(state->pilot_stop);
     if(state->pilot_thread){WaitForSingleObject(state->pilot_thread,INFINITE);CloseHandle(state->pilot_thread);}
     if(state->pilot_stop)CloseHandle(state->pilot_stop);
+#elif defined(__APPLE__)
+    if (state->pilot_started) {
+        atomic_store_explicit(&state->pilot_stop, true, memory_order_relaxed);
+        pthread_join(state->pilot_thread, NULL);
+    }
 #endif
     bfree(state);
 }
@@ -263,7 +366,7 @@ static struct obs_source_info capture_filter = {
     .get_name = capture_name,
     .create = capture_create,
     .destroy = capture_destroy,
-    #ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     .get_defaults = capture_defaults,
     .get_properties = capture_properties,
     .update = capture_update,
@@ -276,9 +379,7 @@ MODULE_EXPORT bool lan_capture_take(obs_source_t *filter, struct lan_block *out)
     if (!filter || !out || strcmp(obs_source_get_id(filter), capture_filter.id)) return false;
     struct capture_state *q = obs_obj_get_data(filter);
     if (!q) return false;
-#ifdef _WIN32
-    if(q->pilot_thread)return false;
-#endif
+    if(pilot_started(q))return false;
     return pilot_take(q,out);
 }
 bool obs_module_load(void) {

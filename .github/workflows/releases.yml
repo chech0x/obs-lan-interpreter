@@ -2,7 +2,7 @@ name: OBS Plugin CI and Releases
 
 on:
   push:
-    branches: [main, 'ci/**']
+    branches: [main, 'ci/**', '!ci/macos-live-pilot']
     tags: ['v*']
   pull_request:
     branches: [main]
