@@ -8,7 +8,6 @@ import subprocess
 import sys
 import threading
 import time
-from types import SimpleNamespace
 
 import supervise_macos_impl as real
 
@@ -73,8 +72,15 @@ def configure(runtime, run, http, pcm):
 
     real.urls = loopback
     real.configuration = configuration
-    real.subprocess = SimpleNamespace(Popen=spawn, check_output=capture, run=subprocess.run,
-                                      SubprocessError=subprocess.SubprocessError)
+    class SubprocessBoundary:
+        Popen = staticmethod(spawn)
+        check_output = staticmethod(capture)
+
+        def __getattr__(self, name):
+            # Keep the real library constants and exception types, including DEVNULL.
+            return getattr(subprocess, name)
+
+    real.subprocess = SubprocessBoundary()
 
 
 if __name__ == "__main__":
