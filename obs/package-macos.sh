@@ -6,6 +6,15 @@ arch="${1:?x86_64 or arm64 required}"
 asset_version="${2:?package filename version required}"
 [[ "$arch" == x86_64 || "$arch" == arm64 ]] || exit 2
 native_payload="${OBS_LAN_MAC_BUNDLED_RUNTIME:-}"
+native_pkg_smoke="${OBS_LAN_CI_NATIVE_PKG_SMOKE:-0}"
+if [[ "$native_pkg_smoke" == 1 ]]; then
+    [[ "$arch" == arm64 && -n "$native_payload" &&
+       -z "${APPLE_APPLICATION_IDENTITY:-}" && -z "${APPLE_INSTALLER_IDENTITY:-}" &&
+       -z "${APPLE_NOTARY_KEY_FILE:-}" && -d "${OBS_LAN_CI_NATIVE_VOICE_CACHE:-}" ]] || {
+        echo 'Test package requires native ARM64 inputs, private voice cache and no signing/notary credentials.' >&2
+        exit 6
+    }
+fi
 if [[ -n "$native_payload" ]]; then
     [[ "${GITHUB_ACTIONS:-}" == true && "${OBS_LAN_CI_NATIVE_SMOKE:-0}" == 1 && "${OBS_LAN_MAC_TEST_ONLY:-0}" == 1 ]] || {
         echo 'Native runtime is for test-only CI; no distributable bundle or PKG.' >&2; exit 6;
@@ -26,7 +35,7 @@ cleanup() {
     rm -rf "$work"
 }
 trap cleanup EXIT
-mkdir -p "$mount" "$work/source" dist
+mkdir -p "$mount" "$work/source"
 top="obs-studio-$version-sources"
 tar -xzf "$archive" -C "$work/source" "$top/libobs"
 # Match the prebuilt dependencies pinned in OBS's own CMakePresets.json.
@@ -94,7 +103,7 @@ for p in root.rglob("*"):
     if p.is_dir() and p.suffix in {".app", ".framework"}:
         raise ValueError(f"Nested bundle requires explicit signing rules: {p.relative_to(root)}")
 PY
-    "$native/python/bin/python3.12" -E -s -B - "$native" <<'PY'
+    "$native/python/bin/python3.12" -E -s -B - "$native" "$native_pkg_smoke" <<'PY'
 from pathlib import Path
 import platform, sys
 root = Path(sys.argv[1]).resolve()
@@ -106,7 +115,10 @@ from pywhispercpp.model import Model
 import imageio_ffmpeg, qrcode, webrtcvad
 assert Path(imageio_ffmpeg.get_ffmpeg_exe()).resolve().is_relative_to(root)
 from native_voice import checked_voice
-assert checked_voice(root / "voice") is not None
+if sys.argv[2] == "1":
+    assert not any((root / leaf).exists() for leaf in ("voice", "models", "argos"))
+else:
+    assert checked_voice(root / "voice") is not None
 PY
     native_flags+=(-DOBS_LAN_BUNDLED_COMPANION=1)
     native_sources+=(obs/native_macos.c)
@@ -144,7 +156,7 @@ if [[ "${OBS_LAN_MACOS_LIVE_CHECK:-0}" == 1 ]]; then
     bash pilot/check-macos.sh "$bin" "$resources" "$libobs" "$simde_include" "$work/source/$top/libobs" "$frameworks"
 fi
 
-if [[ "${OBS_LAN_MAC_TEST_ONLY:-0}" == 1 ]]; then exit 0; fi
+if [[ "${OBS_LAN_MAC_TEST_ONLY:-0}" == 1 && "$native_pkg_smoke" != 1 ]]; then exit 0; fi
 
 component="$work/components/obs-lan-interpreter.pkg"
 pkgbuild --root "$payload" --install-location / --identifier "$bundle_id" --version "$marketing_version" "$component"
@@ -159,11 +171,32 @@ cat >"$work/distribution.xml" <<EOF
   <pkg-ref id="$bundle_id" version="$marketing_version">obs-lan-interpreter.pkg</pkg-ref>
 </installer-gui-script>
 EOF
-out="$PWD/dist/obs-lan-interpreter-v$asset_version-macos-$arch.pkg"
+if [[ "$native_pkg_smoke" == 1 ]]; then
+    out="$work/native-private.pkg"
+else
+    mkdir -p dist
+    out="$PWD/dist/obs-lan-interpreter-v$asset_version-macos-$arch.pkg"
+fi
 pkg_args=(--distribution "$work/distribution.xml" --package-path "$work/components")
 if [[ -n "${APPLE_INSTALLER_IDENTITY:-}" ]]; then pkg_args+=(--sign "$APPLE_INSTALLER_IDENTITY"); fi
 productbuild "${pkg_args[@]}" "$out"
 pkgutil --expand-full "$out" "$work/expanded"
+if [[ "$native_pkg_smoke" == 1 ]]; then
+    extracted="$(python3 -B pilot/verify_native_pkg.py "$work/expanded" "$marketing_version")"
+    extracted_bin="$extracted/Contents/MacOS/obs-lan-interpreter"
+    extracted_resources="$extracted/Contents/Resources"
+    extracted_runtime="$extracted_resources/native-runtime"
+    cmp "$bin" "$extracted_bin"
+    codesign --verify --strict "$extracted"
+    lipo "$extracted_bin" -verify_arch arm64
+    lipo "$extracted_runtime/pilot" -verify_arch arm64
+    lipo "$extracted_runtime/python/bin/python3.12" -verify_arch arm64
+    OBS_LAN_NATIVE_CAPTURE_ONLY=1 "$work/smoke" "$extracted_bin" "$extracted_resources" "$extracted_runtime"
+    "$extracted_runtime/python/bin/python3.12" -E -s -B pilot/check_extracted_runtime.py \
+        "$extracted_runtime" "$OBS_LAN_CI_NATIVE_VOICE_CACHE"
+    echo 'Private ARM64 PKG expanded, home-relative plugin loaded, and relocated runtime passed.'
+    exit 0  # No release output, signing, notarizing, checksum publishing, or installation.
+fi
 payload_bin="$(find "$work/expanded" -type f -path '*/obs-lan-interpreter.plugin/Contents/MacOS/obs-lan-interpreter' -print)"
 [[ -n "$payload_bin" && "$(lipo -archs "$payload_bin")" == "$arch" ]]
 cmp "$bin" "$payload_bin"

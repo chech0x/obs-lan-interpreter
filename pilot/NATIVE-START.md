@@ -104,3 +104,23 @@ The native CI smoke runs policy tests and a real ephemeral-loopback Rust
 process fixture. It tests replacement after an owned process exits,
 including browser authorization and transport without model readiness.
 There is no microphone, live OBS session, or external Bonjour registration.
+
+
+## Private package proof (not a release)
+
+The hosted Apple Silicon test runs pkgbuild and productbuild under an opt-in
+CI guard, expands the result under private scratch via pkgutil, checks the
+home-domain metadata and exact plugin path, distinguishes the embedded
+architecture, verifies the ad-hoc sealed module, and loads the extracted
+bundle in libOBS without opening a radio. OBS must discover native-runtime
+via the loaded module's resources. The runtime inside the expanded package
+must run its own Python/Piper/FFmpeg pipeline from the new path with verified
+LJSpeech loaded from a separate downloaded cache. Optional Argos assets
+likewise stay outside the package. Neither voice weights nor Whisper weights
+travel in this payload.
+
+The test package is unsigned and intentionally never installs, publishes,
+exports a package, or requests notarization. The scratch directory is removed
+even on failure. The CI voice cache simulates a separately fetched model; it is
+not evidence of a public license, an automatic first-run download UI, or a Mac
+Gatekeeper/install test.

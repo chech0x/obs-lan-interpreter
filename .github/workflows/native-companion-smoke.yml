@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       with_argos:
-        description: Also stage and verify optional Argos assets
+        description: Verify optional Argos assets outside the package
         type: boolean
         default: false
 
@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Stage a temporary relocatable runtime and check native loading
+      - name: Assemble and expand a private ARM64 package; check extracted OBS/runtime loading
         shell: bash
         env:
           OBS_LAN_CI_NATIVE_ARGOS: ${{ inputs.with_argos && '1' || '0' }}

@@ -1,6 +1,7 @@
 #include <obs.h>
 #include "capture.h"
 #include <util/platform.h>
+#include <util/bmem.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -30,8 +31,15 @@ int main(int argc, char **argv) {
     struct obs_audio_info audio = {48000, SPEAKERS_STEREO};
     if (!obs_startup("en-US", NULL, NULL) || !obs_reset_audio(&audio)) return 2;
     obs_module_t *module = NULL;
-    if (argc != 3) return 1;
+    if (argc != 3 && argc != 4) return 1;
     if (obs_open_module(&module, argv[1], argv[2]) != 0 || !obs_init_module(module)) return 3;
+    if (argc == 4) {
+        char *discovered = obs_find_module_file(module, "native-runtime");
+        bool correct = discovered && !strcmp(discovered, argv[3]);
+        bfree(discovered);
+        if (!correct) return 16;
+        puts("OBS discovered native-runtime through the extracted module resources");
+    }
     take_fn take = (take_fn)os_dlsym(obs_get_module_lib(module), "lan_capture_take");
     if (!take) return 4;
     obs_register_source(&input_info);

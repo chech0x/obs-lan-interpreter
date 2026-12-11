@@ -36,10 +36,10 @@ fi
 "$python" -E -s -B -m pip --isolated install --no-index --find-links "$scratch/wheels" \
     --only-binary=:all: "${specs[@]}"
 "$python" -E -s -B -m pip --isolated check
-"$python" -E -s -B pilot/native_voice.py "$scratch/runtime/voice"
+"$python" -E -s -B pilot/native_voice.py "$scratch/voice-cache"
 if [[ "${OBS_LAN_CI_NATIVE_ARGOS:-0}" == 1 ]]; then
     "$python" -E -s -B pilot/argos_assets.py "$scratch/argos" --cache "$scratch/argos"
-    mv "$scratch/argos/argos-es-en-1.9" "$scratch/runtime/argos"
+    "$python" -E -s -B -c 'import ctranslate2, sacremoses, subword_nmt'
 fi
 cargo test --locked --offline
 cargo build --locked --offline --release --bin pilot
@@ -48,7 +48,7 @@ install -m 755 "${CARGO_TARGET_DIR:-target}/release/pilot" "$scratch/runtime/pil
 mv "$scratch/runtime" "$scratch/moved runtime"
 runtime="$scratch/moved runtime"
 python="$runtime/python/bin/python3.12"
-"$python" -E -s -B - "$runtime" <<'PY'
+"$python" -E -s -B - "$runtime" "$scratch/voice-cache" <<'PY'
 from pathlib import Path
 import io, platform, sys, wave, subprocess
 from piper_tts import PiperVoice
@@ -59,7 +59,7 @@ root = Path(sys.argv[1]).resolve()
 assert Path(sys.prefix).resolve().is_relative_to(root)
 sys.path.insert(0, str(Path.cwd() / "pilot"))
 from native_voice import checked_voice
-voice = checked_voice(root / "voice")
+voice = checked_voice(Path(sys.argv[2]))
 assert voice is not None
 buffer = io.BytesIO()
 with wave.open(buffer, "wb") as audio:
@@ -76,7 +76,8 @@ PY
 "$python" -E -s -B pilot/test_apple_watchdog.py
 "$python" -E -s -B pilot/check_apple_watchdog.py "$runtime/pilot"
 "$python" -E -s -B pilot/test_native_spawn.py
-# Compile/load the native filter but intentionally do not open a radio or build
-# a downloadable PKG. The existing manual pilot validation remains separate.
+"$python" -E -s -B pilot/test_verify_native_pkg.py
+# Assemble a package only in private scratch (no model weights/distribution).
 OBS_LAN_MAC_BUNDLED_RUNTIME="$runtime" OBS_LAN_MAC_TEST_ONLY=1 OBS_LAN_MACOS_LIVE_CHECK=0 \
+OBS_LAN_CI_NATIVE_PKG_SMOKE=1 OBS_LAN_CI_NATIVE_VOICE_CACHE="$scratch/voice-cache" \
     bash obs/package-macos.sh arm64 0.0.1

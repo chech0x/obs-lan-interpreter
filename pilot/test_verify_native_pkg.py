@@ -1,0 +1,57 @@
+"""Package layout fixtures; no installer or external assets."""
+from pathlib import Path
+import plistlib
+import tempfile
+import unittest
+
+from verify_native_pkg import COMPONENT, IDENTIFIER, PLUGIN, verify
+
+
+class PackageLayout(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.expanded = Path(scratch.name)
+        self.package = self.expanded / COMPONENT
+        self.payload = self.package / "Payload"
+        self.plugin = self.payload / PLUGIN
+        self.runtime = self.plugin / "Contents/Resources/native-runtime"
+        self.runtime.mkdir(parents=True)
+        (self.expanded / "Distribution").write_text(
+            f'<installer-gui-script><options hostArchitectures="arm64"/>'
+            '<domains enable_currentUserHome="true" enable_localSystem="false" enable_anywhere="false"/>'
+            f'<pkg-ref id="{IDENTIFIER}">{COMPONENT}</pkg-ref></installer-gui-script>')
+        (self.package / "PackageInfo").write_text(
+            f'<pkg-info install-location="/" identifier="{IDENTIFIER}" version="0.0.1"/>')
+        (self.plugin / "Contents/Info.plist").write_bytes(plistlib.dumps(dict(
+            CFBundleIdentifier=IDENTIFIER, CFBundleExecutable="obs-lan-interpreter",
+            CFBundleShortVersionString="0.0.1", CFBundleVersion="0.0.1", CFBundlePackageType="BNDL")))
+        for name in ("python/bin/python3.12", "pilot", "scripts/native_voice.py",
+                     "scripts/supervise_macos.py", "scripts/worker_macos.py"):
+            path = self.runtime / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+
+    def test_matches_home_relative_obs_plugin(self):
+        self.assertEqual(verify(self.expanded, "0.0.1"), self.plugin.resolve())
+
+    def test_rejects_system_domain(self):
+        dist = self.expanded / "Distribution"
+        dist.write_text(dist.read_text().replace('enable_localSystem="false"', 'enable_localSystem="true"'))
+        with self.assertRaises(AssertionError):
+            verify(self.expanded, "0.0.1")
+
+    def test_rejects_weights(self):
+        (self.runtime / "voice").mkdir()
+        with self.assertRaises(AssertionError):
+            verify(self.expanded, "0.0.1")
+
+    def test_rejects_sibling_install_file(self):
+        (self.payload / "other").touch()
+        with self.assertRaises(AssertionError):
+            verify(self.expanded, "0.0.1")
+
+
+if __name__ == "__main__":
+    unittest.main()
+
