@@ -22,6 +22,12 @@ Un filtro de audio seleccionable en OBS captura la fuente donde se coloca (por e
 - Paquetes: Windows x64 y macOS (arm64; universal si se valida también Intel). CI en sistemas nativos, smoke test de carga y desinstalación; firma/notarización para distribución macOS. Probar tanto la versión instalada de OBS como una estable soportada, sin asumir compatibilidad binaria.
 - Fixtures, reloj controlado y adaptadores de prueba solo en las fronteras: no mockear el objeto bajo prueba.
 
+## Ciclo de vida de la radio (requisito de aceptación)
+
+- Una sola instancia por equipo, incluso al abrir dos copias al mismo tiempo o lanzar desde OBS y desde el ejecutable. Adquirir un bloqueo exclusivo del sistema operativo, con nombre o ubicación estable e independiente del usuario, puerto y carpeta de instalación, antes de abrir puertos, cargar modelos o anunciar mDNS. Mantenerlo hasta terminar el cierre. Si no se puede adquirir o comprobar el bloqueo, no iniciar una segunda radio. Informar «La radio ya está en ejecución» al detectar otra instancia y terminar sin tocarla; diferenciar un error de permisos. No usar la mera existencia de un archivo ni matar procesos ajenos.
+- Apagado ordenado por el control Detener, cierre de la aplicación o señal de terminación soportada. La transición es idempotente: cortar entrada y nuevas conexiones, retirar el anuncio mDNS, descartar la cola pendiente y permitir terminar solo el fragmento que ya se está emitiendo. Plazo total propuesto: 5 s; al vencer, cancelar el trabajo restante. Cerrar sesiones y puertos, detener los procesos auxiliares propios y liberar el bloqueo al final. El original de OBS sigue intacto.
+- TDD con procesos reales: dos arranques simultáneos producen exactamente una radio; la segunda no anuncia ni se conecta y deja a la primera intacta. Verificar cierre con y sin oyentes, con trabajo activo y con un motor bloqueado, y reinicio inmediato sin puertos ni procesos huérfanos. Simular caída forzada y comprobar que no queda un bloqueo persistente tras salir. Validar en Windows y macOS.
+
 ## Hitos y aceptación
 A. Iteración 1: rojo/verde del segmentador offline y filtro que copia PCM sin alterar OBS.
 B. Corte vertical: un WAV en español entra al filtro y dos teléfonos escuchan inglés por LAN. Una segunda ejecución sin Internet debe funcionar con modelos ya cacheados.
