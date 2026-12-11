@@ -139,11 +139,6 @@ def main():
             print(f"mac speech worker: skipped translated phrase: {exc}; "
                   f"engine={engine} ASR_chars={len(original)} translated_chars={len(translated)}",
                   file=sys.stderr, flush=True)
-            if os.environ.get("ONLY_CI_EXTRACTED_INTERPRETER") == "1" and \
-                    os.environ.get("ONLY_CI_INTEL_SYNTHETIC_TEXT") == "1":
-                # Set only by the hosted fixture with synthetic audio and isolated HOME.
-                print(json.dumps({"synthetic_es": original[:300], "synthetic_en": translated[:300]},
-                                 ensure_ascii=True), file=sys.stderr, flush=True)
             print(json.dumps({"error": type(exc).__name__}), flush=True)
         except Exception as exc:
             print(f"mac speech worker: {type(exc).__name__}", file=sys.stderr, flush=True)

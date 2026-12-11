@@ -60,3 +60,11 @@ deadline expired before the first Argos packet. The scratch Intel Argos phase no
 a 75-second reader and a 90-second post-feed acknowledgement bound; timing is logged
 per phase. This does not alter runtime inference or readiness, skip malformed or
 mislabelled packets, or establish actual Argos performance until the native rerun.
+
+The independent native Intel Argos oracle (GitHub Actions run 48901031524) decoded
+the synthetic sentence correctly using float32 with either one or four threads.
+The same model and sentence degenerated with int8/int8_float32 even with packed
+GEMM disabled. Only native macOS x86_64 therefore defaults to float32, with four
+threads. Windows and Apple Silicon retain int8. The integrated fixture does not
+enable a synthetic-transcript log hook; ordinary rejection logs carry only numeric
+metadata and the final authorized packet still must pass the Argos tag and WAV checks.

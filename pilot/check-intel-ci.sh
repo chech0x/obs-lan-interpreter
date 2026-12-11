@@ -29,6 +29,7 @@ from pywhispercpp.model import Model
 assert platform.machine() == "x86_64"
 assert "extract_probability" in signature(Model.transcribe).parameters
 PY
+"$driver" -E -s -B pilot/test_mac_translation.py
 "$driver" -E -s -B pilot/test_apple_watchdog.py
 "$driver" -E -s -B pilot/test_native_spawn.py
 "$driver" -E -s -B pilot/test_verify_native_pkg.py
