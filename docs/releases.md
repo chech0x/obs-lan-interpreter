@@ -12,8 +12,10 @@ Esta matriz valida el plugin de captura actualmente implementado con las bibliot
 
 ## Probar sin publicar
 
-- Un push a una rama ci/... (o a main) y los PR hacia main ejecutan CI. También se puede usar **Actions → OBS Plugin CI and Releases → Run workflow** cuando el workflow ya esté en la rama predeterminada. Los builds manuales generan artefactos para descargar, nunca publican un release.
+- Un push a una rama ci/... (o a main) y los PR hacia main ejecutan CI. También se puede usar **Actions › OBS Plugin CI and Releases › Run workflow** cuando el workflow ya esté en la rama predeterminada. Los builds manuales generan artefactos para descargar, nunca publican un release.
 - Cada runner verifica la descarga de OBS contra SHA-256 antes de usarla, prueba el segmentador, compila con optimización, valida arquitectura y dependencias y carga el filtro mediante libOBS con audio sintético. El trabajo final verifica que estén los tres paquetes y que sus checksums coincidan.
+
+Para preparar una versión exacta sin publicar, usa `workflow_dispatch` con el campo `version`, o sube el candidato a una rama `ci/release/v0.0.1`. Solo se generan artefactos. El artefacto `release-candidate-v0.0.1` aparece al pasar las tres plataformas e incluye `SHA256SUMS.txt`. Antes de publicar consulta las [notas de v0.0.1](release-notes/v0.0.1.md).
 
 ## Publicar
 

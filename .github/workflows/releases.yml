@@ -7,6 +7,11 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'Optional SemVer for a rehearsal build, e.g. v0.0.1 (never publishes)'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -33,6 +38,7 @@ jobs:
         id: version
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          REHEARSAL_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
@@ -40,6 +46,10 @@ jobs:
               echo 'Release tags must point to a commit on the default branch' >&2; exit 1;
             }
             tag="$GITHUB_REF_NAME"
+          elif [[ "${GITHUB_EVENT_NAME}" == workflow_dispatch && -n "${REHEARSAL_VERSION}" ]]; then
+            tag="$REHEARSAL_VERSION"
+          elif [[ "$GITHUB_REF_TYPE" == branch && "$GITHUB_REF_NAME" == ci/release/v* ]]; then
+            tag="${GITHUB_REF_NAME#ci/release/}"
           else
             tag="v0.1.0-ci.$GITHUB_RUN_NUMBER"
           fi
@@ -134,6 +144,14 @@ jobs:
         env:
           VERSION: ${{ needs.metadata.outputs.version }}
         run: python3 scripts/release.py verify release "$VERSION" --output SHA256SUMS.txt
+      - name: Save verified bundle for review
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: release-candidate-v${{ needs.metadata.outputs.asset_version }}
+          path: |
+            release/
+            SHA256SUMS.txt
+          if-no-files-found: error
 
   publish:
     needs: [metadata, verify]
@@ -162,7 +180,11 @@ jobs:
           mapfile -d '' -t packages < <(find release -type f \( -name '*.zip' -o -name '*.pkg' \) -print0)
           [[ "${#packages[@]}" -eq 3 ]]
           args=(--verify-tag --draft --generate-notes --title "OBS LAN Interpreter $GITHUB_REF_NAME")
-          args+=(--notes "This release packages the current capture plugin for OBS 33.1.0-beta1. Live translation and LAN streaming are not yet included.")
+          if [[ "$GITHUB_REF_NAME" == v0.0.1 ]]; then
+            args+=(--notes-file docs/release-notes/v0.0.1.md)
+          else
+            args+=(--notes "This release packages the current capture plugin for OBS 33.1.0-beta1. Live translation and LAN streaming are not yet included.")
+          fi
           if [[ "$PRERELEASE" == true ]]; then args+=(--prerelease --latest=false); fi
           gh release create "$GITHUB_REF_NAME" "${packages[@]}" SHA256SUMS.txt "${args[@]}"
           {

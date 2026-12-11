@@ -3,6 +3,7 @@
 #include <util/platform.h>
 
 #include <stdio.h>
+#include <string.h>
 
 typedef bool (*take_fn)(obs_source_t *, struct lan_block *);
 static int seen;
@@ -37,6 +38,28 @@ int main(int argc, char **argv) {
     obs_source_t *source = obs_source_create("lan_interpreter_test_input", "Source", NULL, NULL);
     obs_source_t *filter = obs_source_create("lan_interpreter_capture", "Filter", NULL, NULL);
     if (!source || !filter) return 5;
+#ifdef _WIN32
+    obs_properties_t *properties = obs_source_properties(filter);
+    obs_data_t *settings = obs_source_get_settings(filter);
+    bool props_ok = properties &&
+        obs_property_get_type(obs_properties_get(properties, "source_language")) == OBS_PROPERTY_LIST &&
+        obs_property_get_type(obs_properties_get(properties, "target_language")) == OBS_PROPERTY_LIST &&
+        obs_property_get_type(obs_properties_get(properties, "whisper_model")) == OBS_PROPERTY_LIST &&
+        obs_property_get_type(obs_properties_get(properties, "keywords")) == OBS_PROPERTY_TEXT &&
+        obs_property_get_type(obs_properties_get(properties, "radio_status")) == OBS_PROPERTY_BUTTON &&
+        strstr(obs_property_description(obs_properties_get(properties, "radio_status")), "inactiva") &&
+        !strcmp(obs_data_get_string(settings, "source_language"), "es") &&
+        !strcmp(obs_data_get_string(settings, "target_language"), "en") &&
+        !strcmp(obs_data_get_string(settings, "whisper_model"), "small");
+    if (properties) obs_properties_destroy(properties);
+    obs_data_release(settings);
+    printf("properties_and_defaults=%d\n", props_ok);
+#else
+    /* Capture-only macOS builds do not advertise unavailable speech settings. */
+    obs_properties_t *properties = obs_source_properties(filter);
+    bool props_ok = !properties;
+    if (properties) obs_properties_destroy(properties);
+#endif
     obs_source_filter_add(source, filter);
     obs_source_add_audio_capture_callback(source, observe, NULL);
     float left[480], right[480];
@@ -77,5 +100,5 @@ int main(int argc, char **argv) {
     obs_source_release(filter);
     obs_source_release(source);
     obs_shutdown();
-    return (samples_ok && original_ok && drained && bounded && resumed) ? 0 : 10;
+    return (props_ok && samples_ok && original_ok && drained && bounded && resumed) ? 0 : 10;
 }
