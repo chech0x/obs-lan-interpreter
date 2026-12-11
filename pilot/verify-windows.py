@@ -19,6 +19,7 @@ with http.open("http://127.0.0.1:8767/stream",timeout=5) as stream:
                 raw=base64.b64decode(segment["mp3"],validate=True)
                 assert segment["es"] and segment["en"]
                 assert segment["source_lang"]=="es" and segment["target_lang"]=="en"
+                assert segment["translation_engine"]==os.environ.get("OBS_LAN_FIXTURE_ENGINE","whisper")
                 assert segment["en"].strip().casefold() != segment["es"].strip().casefold(), "English must not echo the source"
                 subprocess.run(["ffmpeg.exe","-nostdin","-v","error","-i","pipe:0","-f","null","-"],input=raw,check=True,timeout=8)
                 received.append(segment)

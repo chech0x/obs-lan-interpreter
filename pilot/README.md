@@ -39,3 +39,7 @@ Instala webrtcvad-wheels==2.0.14.post1 en el entorno Piper y configura OBS_LAN_P
 La opción Large v3 Turbo + Small reconoce con Large v3 Turbo y traduce a inglés con Small, ambos locales. Turbo por sí solo no se usa para traducir. Aumenta memoria ocupada respecto a un motor único, no se activa por defecto. La prueba de Windows acepta -Model large-v3-turbo para verificar ambos modelos por SSE y que el inglés no repita el original.
 
 El navegador reproduce en orden y espera el fin de cada segmento antes de empezar el siguiente. Si se acumulan seis segmentos en espera, se descartan nuevos paquetes mientras se recupera la reproducción. El botón Pausar o Detener sí interrumpe intencionalmente el audio actual.
+
+## Prueba de Argos en las propiedades de Windows
+
+Con un Python local que tenga ctranslate2, sacremoses y subword-nmt, comparte OBS_LAN_ARGOS_PYTHON (ruta a su python.exe) y OBS_LAN_ARGOS_ASSETS (carpeta local es→en de Argos que contiene metadata.json, bpe.model y model/) con el OBS portátil y el servicio. En las propiedades, elige Motor de traducción → Argos, Español e English. Whisper procesa audio una sola vez; Argos traduce la transcripción y Piper la lee. Volver a Whisper no requiere reiniciar. Este ensayo no cambia el piloto Mac.

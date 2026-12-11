@@ -114,7 +114,7 @@ async function playNext(run,audio){
     };
     try{source.start();}catch(error){current=null;throw error;}
     received++;$('chunks').textContent=received+(received===1?' paquete':' paquetes');
-    setCaption('en','Traducción',packet.target_lang||'en',packet.en);
+    setCaption('en',packet.translation_engine==='argos'?'Traducción · Argos':'Traducción',packet.target_lang||'en',packet.en);
     setCaption('es','Original',packet.source_lang||'es',packet.es);
     state('En vivo · reproduciendo paquete','active');
   }catch(_){if(session===run)state('Paquete no reproducible · esperando el siguiente','loading');}

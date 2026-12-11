@@ -25,6 +25,8 @@ int main(int argc,char **argv){
     obs_data_t *defaults=obs_data_create();
     const char *model_override=getenv("OBS_LAN_FIXTURE_MODEL");
     if (model_override) obs_data_set_string(defaults,"whisper_model",model_override);
+    const char *engine=getenv("OBS_LAN_FIXTURE_ENGINE");
+    if (engine) obs_data_set_string(defaults,"translation_engine",engine);
     obs_source_t *filter=obs_source_create("lan_interpreter_capture","Capture",defaults,NULL);
     obs_data_release(defaults);
     if(!src||!filter)return 4;

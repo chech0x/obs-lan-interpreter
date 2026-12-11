@@ -103,6 +103,7 @@ static void capture_defaults(obs_data_t *settings) {
     obs_data_set_default_string(settings, "source_language", "es");
     obs_data_set_default_string(settings, "target_language", "en");
     obs_data_set_default_string(settings, "whisper_model", "small");
+    obs_data_set_default_string(settings, "translation_engine", "whisper");
     obs_data_set_default_string(settings, "keywords", "");
 }
 
@@ -113,7 +114,7 @@ static void capture_update(void *opaque, obs_data_t *settings) {
     const char *path = getenv("OBS_LAN_PILOT_SETTINGS");
     if (!q || !q->pilot_thread || !path || !*path) return;
     obs_data_t *data = obs_data_create();
-    const char *keys[] = {"source_language", "target_language", "whisper_model", "keywords"};
+    const char *keys[] = {"source_language", "target_language", "whisper_model", "keywords", "translation_engine"};
     for (size_t i = 0; i < sizeof(keys)/sizeof(*keys); ++i)
         obs_data_set_string(data, keys[i], obs_data_get_string(settings, keys[i]));
     if (!obs_data_save_json_safe(data, path, "tmp", NULL))
@@ -181,6 +182,13 @@ static obs_properties_t *capture_properties(void *opaque) {
     obs_property_list_add_string(model, "Medium", "medium");
     obs_property_list_add_string(model, "Large v3", "large-v3");
     obs_property_list_add_string(model, "Large v3 Turbo + Small (traducci\xC3\xB3n)", "large-v3-turbo");
+    obs_property_t *engine = obs_properties_add_list(p, "translation_engine", "Motor de traducci\xC3\xB3n",
+        OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
+    obs_property_list_add_string(engine, "Whisper (desde audio)", "whisper");
+#ifdef _WIN32
+    if (getenv("OBS_LAN_ARGOS_PYTHON") && getenv("OBS_LAN_ARGOS_ASSETS"))
+        obs_property_list_add_string(engine, "Argos (desde texto ES -> EN)", "argos");
+#endif
     obs_property_t *status = obs_properties_add_button(p, "radio_status",
         radio_label(radio_is_active(opaque)), refresh_radio);
     obs_property_set_long_description(status, "Estado del servicio de radio. Pulsa para comprobarlo de nuevo.");

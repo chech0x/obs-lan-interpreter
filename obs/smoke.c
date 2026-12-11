@@ -46,6 +46,8 @@ int main(void) {
         obs_property_get_type(obs_properties_get(properties, "target_language")) == OBS_PROPERTY_LIST &&
         obs_property_get_type(obs_properties_get(properties, "whisper_model")) == OBS_PROPERTY_LIST &&
         obs_property_get_type(obs_properties_get(properties, "keywords")) == OBS_PROPERTY_TEXT &&
+        obs_property_get_type(obs_properties_get(properties, "translation_engine")) == OBS_PROPERTY_LIST &&
+        !strcmp(obs_data_get_string(settings, "translation_engine"), "whisper") &&
         obs_property_get_type(obs_properties_get(properties, "radio_status")) == OBS_PROPERTY_BUTTON &&
         strstr(obs_property_description(obs_properties_get(properties, "radio_status")), "inactiva") &&
         !strcmp(obs_data_get_string(settings, "source_language"), "es") &&

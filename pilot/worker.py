@@ -1,5 +1,6 @@
 """Windows lab adapter: existing WSL Whisper Docker and a local Piper voice."""
 import argparse
+import contextlib
 import base64
 import json
 import math
@@ -22,7 +23,7 @@ loaded_model = sys.argv[1]
 
 def load_pair(name):
     recognizer = whisper.load_model(name, device='cuda')
-    translator = whisper.load_model('small', device='cuda') if name == 'large-v3-turbo' else recognizer
+    translator = None if name == 'large-v3-turbo' else recognizer
     return recognizer, translator
 
 def model_event(state, name):
@@ -63,7 +64,14 @@ for line in sys.stdin:
         original=model.transcribe(audio,task='transcribe',**kwargs)
         text=original['text'].strip()
         lang=original['language']
-        english=translator.transcribe(audio,task='translate',**kwargs) if text and lang!='en' and lang!=params['target'] else original
+        english = original
+        if params.get('text_only'):
+            if translator is not model:
+                translator = None
+        elif text and lang!='en' and lang!=params['target']:
+            if translator is None:
+                translator = whisper.load_model('small',device='cuda')
+            english = translator.transcribe(audio,task='translate',**kwargs)
         def probability(result):
             import math
             return max((math.exp(min(0,s.get('avg_logprob',-10))) for s in result.get('segments', [])), default=0.)
@@ -84,7 +92,7 @@ def read_exact(stream,n):
     return bytes(data)
 
 def settings(path, default_hint, spanish=False):
-    values = dict(source_language="es", target_language="en", whisper_model="small", keywords=default_hint)
+    values = dict(source_language="es", target_language="en", whisper_model="small", keywords=default_hint, translation_engine="whisper")
     if path:
         try:
             stored = json.loads(Path(path).read_text(encoding="utf-8-sig"))
@@ -103,7 +111,14 @@ def settings(path, default_hint, spanish=False):
     hint = ", ".join(terms[:24])
     if hint and not hint.endswith("."):
         hint += "."
-    return dict(source=source, target=target, model=model, hint=hint[:500])
+    result = dict(source=source, target=target, model=model, hint=hint[:500])
+    if values["translation_engine"] == "argos":
+        if (source, target) != ("es", "en"):
+            raise ValueError("Argos requires explicit Spanish to English")
+        result["text_only"] = True
+    elif values["translation_engine"] != "whisper":
+        raise ValueError("unsupported translation engine")
+    return result
 
 def spanish_translation(text, model):
     # Loopback only, no proxy, no tools, and no cloud fallback.
@@ -137,10 +152,12 @@ def main():
     if spanish:
         voices["es"] = PiperVoice.load(spanish_voice)
     model = settings(path,args.hint,spanish)["model"]
-    with subprocess.Popen(
+    with contextlib.ExitStack() as stack:
+        argos = None
+        proc = stack.enter_context(subprocess.Popen(
         ["wsl.exe","--exec","docker","exec","-i","local-whisper-ui","/app/.venv/bin/python","-u","-c",WHISPER,model],
         stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,encoding="utf-8", bufsize=1
-    ) as proc:
+        ))
         def response():
             for reply in proc.stdout:
                 if reply.startswith("MODEL "):
@@ -177,6 +194,26 @@ def main():
                     print("pilot: rejected boilerplate",file=sys.stderr,flush=True)
                     print("{}",flush=True)
                     continue
+                if config.get("text_only") and result.get("es"):
+                    if argos is None:
+                        exe = os.environ.get("OBS_LAN_ARGOS_PYTHON")
+                        assets = os.environ.get("OBS_LAN_ARGOS_ASSETS")
+                        if not exe or not assets:
+                            raise RuntimeError("Argos is not installed in this pilot")
+                        argos = stack.enter_context(subprocess.Popen(
+                            [exe,"-u",str(Path(__file__).with_name("argos_worker.py")),assets],
+                            stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,encoding="utf-8",bufsize=1,
+                            creationflags=subprocess.CREATE_NO_WINDOW))
+                        if argos.stdout.readline().strip() != "READY":
+                            raise RuntimeError("Argos did not start")
+                        print("pilot: Argos text translator ready", file=sys.stderr,flush=True)
+                    argos.stdin.write(json.dumps(result["es"])+"\n")
+                    argos.stdin.flush()
+                    reply = json.loads(argos.stdout.readline())
+                    result["en"] = reply.get("translation","")
+                    result["translation_engine"] = "argos"
+                else:
+                    result["translation_engine"] = "whisper"
                 result.pop("confidence",None)
                 result.pop("source_probability",None)
                 if result.get("en") and target == "es" and result["source_lang"] != "es":
