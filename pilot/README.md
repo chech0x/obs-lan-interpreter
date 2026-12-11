@@ -29,3 +29,7 @@ Usa un clip corto en espanol con varias frases. El test abre una fuente de archi
 ## Panel flotante de Windows
 
 Con la radio del piloto en ejecución, instala `qrcode[pil]` en el entorno Python del laboratorio y usa su `pythonw.exe` para abrir el panel `pilot/panel.py --address IP_DE_AQUAMAN`. Debe heredar la misma variable privada `OBS_LAN_PILOT_KEY` que el servicio. El panel corre en su propia ventana y puede quedarse encima de OBS; no se añade a la salida del video. El QR apunta a la dirección `.local` con el acceso de escucha, por lo que solo conviene compartirlo con la audiencia de la radio. El estado consulta el servicio, no el audio.
+
+## Detección de voz opcional en Windows
+
+Instala webrtcvad-wheels==2.0.14.post1 en el entorno Piper y configura OBS_LAN_PILOT_VAD=1 al iniciar el servicio de radio (no es necesario reiniciar OBS). La detección atenúa zumbido grave solo para decidir si un tramo es voz. No cambia el audio original. Cuando no se detecta voz, no se invoca Whisper. La música con voces puede pasar; prioriza una pista de solo voz de la mesa.

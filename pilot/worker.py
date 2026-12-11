@@ -2,6 +2,7 @@
 import argparse
 import base64
 import json
+import math
 import os
 import struct
 import subprocess
@@ -57,8 +58,12 @@ for line in sys.stdin:
         original=model.transcribe(audio,task='transcribe',**kwargs)
         text=original['text'].strip()
         lang=original['language']
-        en=model.transcribe(audio,task='translate',**kwargs)['text'].strip() if text and lang!='en' and lang!=params['target'] else text
-        print(json.dumps(dict(es=text,en=en,source_lang=lang)),flush=True)
+        english=model.transcribe(audio,task='translate',**kwargs) if text and lang!='en' and lang!=params['target'] else original
+        def probability(result):
+            import math
+            return max((math.exp(min(0,s.get('avg_logprob',-10))) for s in result.get('segments', [])), default=0.)
+        print(json.dumps(dict(es=text,en=english['text'].strip(),source_lang=lang,
+                              source_probability=probability(original),confidence=probability(english))),flush=True)
     except Exception as exc:
         print(json.dumps(dict(error=type(exc).__name__)),flush=True)
 """
@@ -118,6 +123,10 @@ def main():
     translator = os.environ.get("OBS_LAN_PILOT_ES_MODEL")
     spanish = bool(spanish_voice and translator and ":" in translator and not translator.endswith("-cloud"))
     path = os.environ.get("OBS_LAN_PILOT_SETTINGS")
+    speech_only = os.environ.get("OBS_LAN_PILOT_VAD") == "1"
+    if speech_only:
+        from speech_gate import boilerplate, has_speech, speech_fraction
+        print("pilot: voice detector ready",file=sys.stderr,flush=True)
     voice = PiperVoice.load(args.voice)
     voices = {"en": voice}
     if spanish:
@@ -142,11 +151,29 @@ def main():
             wav=read_exact(sys.stdin.buffer,n)
             if wav is None:raise EOFError("missing WAV")
             try:
+                fraction = 1.
+                if speech_only:
+                    import io
+                    with wave.open(io.BytesIO(wav)) as source:
+                        if (source.getnchannels(),source.getsampwidth(),source.getframerate()) != (1,2,16000):
+                            raise ValueError("unexpected input audio")
+                        frames, fraction = speech_fraction(source.readframes(source.getnframes()))
+                    if not has_speech(frames, fraction):
+                        print("pilot: rejected non-speech",file=sys.stderr,flush=True)
+                        print("{}",flush=True)
+                        continue
                 config = settings(path,args.hint,spanish)
                 proc.stdin.write(json.dumps({**config, "wav":base64.b64encode(wav).decode("ascii")})+"\n")
                 proc.stdin.flush()
                 result=json.loads(response())
                 target = config["target"]
+                if speech_only and (boilerplate(result.get("es",""), fraction, result.get("source_probability",0))
+                                    or boilerplate(result.get("en",""), fraction, result.get("confidence",0))):
+                    print("pilot: rejected boilerplate",file=sys.stderr,flush=True)
+                    print("{}",flush=True)
+                    continue
+                result.pop("confidence",None)
+                result.pop("source_probability",None)
                 if result.get("en") and target == "es" and result["source_lang"] != "es":
                     result["en"] = spanish_translation(result["en"], translator)
                 if result.get("en"):
