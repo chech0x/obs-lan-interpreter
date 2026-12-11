@@ -21,10 +21,14 @@ obsolete wheel. It builds current 1.5.1 once on the Intel runner from the
 pinned upstream source archive (bundles exact pybind11 and whisper.cpp),
 with pinned build tools, an isolated CPU/static configuration and scrubbed
 environment. The fixture verifies the Mach-O extension and its linked system
-dependencies. It passes the built wheel and SHA-256 from that run externally
-to the isolated cold bootstrap. The wheel is not embedded in the package.
-All other base wheels and optional Argos dependencies are exact official HTTPS
-downloads and install from their verified local hashes.
+dependencies, then embeds only that exact wheel and its SHA-256 under the
+sealed resource directory. The installed bootstrap reads that fixed file
+and digest; it does not accept runtime environment paths or perform a local
+build. All other base wheels and optional Argos dependencies are exact
+official HTTPS downloads and install from their verified local hashes.
+The scratch PKG has no CPython, FFmpeg, third-party wheel besides its one
+native Whisper extension, or model/voice assets. The paired exact commit
+GPL source archive includes the original vendor sdist and license originals.
 
 The native test expands the private Intel thin PKG, starts the real filter and
 same worker, verifies cold runtime/voice/Base downloads, then checks Whisper
@@ -33,13 +37,15 @@ preserving the QR, original 48 kHz PCM, and OBS-owned shutdown. A second run
 with external proxies closed must reuse the exact cache. No credentials,
 model/voice weights, sources, wheels, install, or publication are uploaded.
 
-A public Intel package is not yet approved: before embedding a source-built
-wheel, preserve the complete exact source (including vendored source), separate
-build tool/source flags, corresponding project source and notices. Do not ask
-users to install Xcode, Python or a compiler. Review whether the verified package
-installer has an approved exact copy of the built artifact before proposing
-distribution. The current scratch test intentionally fails closed without
-the same hosted runtime wheel and digest. Private hosted results are pending.
+A public Intel package is not approved. This candidate stays scratch-only,
+generates a same-run GPL source archive and checksums, and has no upload,
+dispatch to external artifacts, release or signing credentials. The plugin
+bundle is signed ad hoc, which is not Apple notarization. It does not
+download during PKG installation. If a private handoff is later authorized,
+deliver that exact package, source archive and sidecars through verified
+private delivery. macOS 14+ and an initial network connection are required;
+no Xcode, compiler or Python install is required of the operator. Do not
+claim physical Intel Mac UI/phone validation from hosted tests.
 
 Primary package metadata: https://pypi.org/project/pywhispercpp/1.5.1/,
 https://pypi.org/project/onnxruntime/1.23.2/,

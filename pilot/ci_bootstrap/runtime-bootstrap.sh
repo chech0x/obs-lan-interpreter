@@ -28,14 +28,10 @@ validate_lock "$lock" "$arch" || { echo 'Invalid pinned runtime manifest.' >&2; 
     }
 cache_key="$(sha_of "$lock")"
 if [ "$arch" = x86_64 ]; then
-    # No official 1.5.1 Intel wheel exists. This added input is supplied only
-    # by the dedicated private hosted runner (not installed or distributed).
-    [ "${ONLY_CI_INTEL_RUNTIME:-}" = 1 ] || exit 2
-    intel_wheel="${ONLY_CI_INTEL_WHEEL:-}"
-    intel_sha="${ONLY_CI_INTEL_WHEEL_SHA:-}"
-    intel_name="${intel_wheel##*/}"
-    case "$intel_name" in pywhispercpp-1.5.1-cp312-cp312-macosx_14_0_x86_64.whl) ;; *) exit 2 ;; esac
-    verify_file "$intel_sha" "$intel_wheel" || exit 2
+    # Exactly one source-built, sealed resource; runtime ignores test/build env.
+    intel_sha="$(resolve_intel_wheel "$here")" || exit 2
+    intel_name=pywhispercpp-1.5.1-cp312-cp312-macosx_14_0_x86_64.whl
+    intel_wheel="$here/intel-wheel/$intel_name"
     cache_key="$cache_key-$intel_sha"
 fi
 dest="$base/wav-$arch-$cache_key"

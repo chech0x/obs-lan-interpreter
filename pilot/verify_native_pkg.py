@@ -4,9 +4,21 @@ import sys
 from pathlib import Path
 from xml.etree import ElementTree
 
+from intel_wheel_receipt import WHEEL, inspect_wheel
+
 COMPONENT = "obs-lan-interpreter.pkg"
 PLUGIN = Path("Library/Application Support/obs-studio/plugins/obs-lan-interpreter.plugin")
 IDENTIFIER = "io.github.chech0x.obs-lan-interpreter"
+INTEL_RUNTIME_FILES = {
+    "pilot", "bootstrap-owner", "bootstrap/bootstrap_lib.sh", "bootstrap/runtime-bootstrap.sh",
+    "bootstrap/README.md", "bootstrap/x86_64-wav-runtime.lock", "bootstrap/x86_64-argos-extra.lock",
+    "bootstrap/intel-wheel/wheel.sha256", f"bootstrap/intel-wheel/{WHEEL}",
+} | {"scripts/" + name for name in (
+    "worker_macos.py", "worker.py", "settings_contract.py", "speech_gate.py",
+    "mac_assets.py", "mac_translation.py", "mac_argos.py", "argos_assets.py",
+    "mac_model_state.py", "supervise_macos.py", "native_voice.py", "native_argos.py",
+    "argos_overlay.py", "wav_packet.py", "MACOS-NOTICES.md",
+)}
 
 
 def verify(expanded, version, *, thin=False, arch="arm64"):
@@ -47,6 +59,24 @@ def verify(expanded, version, *, thin=False, arch="arm64"):
         assert (runtime / relative).is_file(), f"Missing relocatable payload: {relative}"
     if thin:
         assert not (runtime / "python").exists(), "Thin package unexpectedly redistributed CPython"
+    wheel = None
+    if arch == "x86_64":
+        bundled = runtime / "bootstrap/intel-wheel"
+        assert bundled.is_dir() and not bundled.is_symlink(), "No sealed Intel wheel directory"
+        wheel = bundled / WHEEL
+        pin = bundled / "wheel.sha256"
+        assert {x.name for x in bundled.iterdir()} == {WHEEL, "wheel.sha256"}, "Unexpected Intel runtime"
+        assert not wheel.is_symlink() and not pin.is_symlink(), "Intel wheel supplied by a link"
+        try:
+            row = inspect_wheel(wheel)
+        except (ValueError, OSError) as exc:
+            raise AssertionError("Missing or invalid Intel wheel") from exc
+        assert pin.read_text(encoding="ascii") == f'{row["sha256"]}  {WHEEL}\n', "Intel wheel digest mismatch"
+        entries = list(runtime.rglob("*"))
+        assert not any(p.is_symlink() for p in entries), "Intel payload link not permitted"
+        assert {p.relative_to(runtime).as_posix() for p in entries if p.is_file()} == INTEL_RUNTIME_FILES, (
+            "Intel runtime inventory includes unapproved or missing files"
+        )
     for addition in ("models", "voice", "argos"):
         assert not (runtime / addition).exists(), "Model data must stay outside the package"
     for entry in payload.rglob("*"):
@@ -54,11 +84,23 @@ def verify(expanded, version, *, thin=False, arch="arm64"):
             assert entry.resolve(strict=True).is_relative_to(runtime.resolve()), "Non-relocatable payload symlink"
         elif entry.is_file():
             assert entry.is_relative_to(plugin), "Package must install only the plugin tree"
+            if arch == "x86_64" and not entry.is_relative_to(runtime):
+                tail = entry.relative_to(plugin).as_posix()
+                approved = {"Contents/Info.plist", "Contents/MacOS/obs-lan-interpreter",
+                            "Contents/_CodeSignature/CodeResources", "Contents/Resources/Licenses/LICENSE",
+                            "Contents/Resources/Licenses/RUST-STDLIB-COPYRIGHT.html",
+                            "Contents/Resources/Licenses/BUILD-RECEIPT.json",
+                            "Contents/Resources/Licenses/IntelWhisper/INTEL-WHISPER-RECEIPT.json"}
+                assert tail in approved or tail in {
+                    "Contents/Resources/Licenses/IntelWhisper/pywhispercpp-MIT.txt",
+                    "Contents/Resources/Licenses/IntelWhisper/pybind11-BSD-3-Clause.txt",
+                    "Contents/Resources/Licenses/IntelWhisper/whisper.cpp-GGML-MIT.txt"
+                }, "Unexpected Intel installer resource"
             name = entry.name.lower()
             model = (name.startswith("ggml-") and name.endswith(".bin")) or "argos-es-en" in name
             voice = ("lessac" in name or "ljspeech" in name) and ".onnx" in name
             assert not (model or voice), "Unexpected model data"
-            if thin:
+            if thin and entry != wheel:
                 assert not name.endswith((".whl", ".so", ".dylib", ".onnx")), "Unexpected third-party runtime"
     return plugin
 

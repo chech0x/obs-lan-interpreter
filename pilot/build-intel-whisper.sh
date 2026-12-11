@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ "${GITHUB_ACTIONS:-}" == true && "${OBS_LAN_CI_NATIVE_SMOKE:-}" == 1 &&
-   "${ONLY_CI_INTEL_RUNTIME:-}" == 1 && "$(uname -s)" == Darwin && "$(uname -m)" == x86_64 ]] || exit 2
+   "$(uname -s)" == Darwin && "$(uname -m)" == x86_64 ]] || exit 2
 [[ "$(/usr/sbin/sysctl -in sysctl.proc_translated 2>/dev/null || true)" != 1 ]] || exit 2
 umask 077
 scratch="${1:?private scratch required}"
@@ -62,5 +62,14 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
     assert arch == "x86_64", arch
     deps = subprocess.check_output(["otool", "-L", out], text=True).splitlines()[1:]
     assert deps and all(line.strip().startswith(("/usr/lib/", "/System/Library/")) for line in deps), deps
+    build = {
+        "architecture": arch,
+        "clang": subprocess.check_output(["xcrun", "clang", "--version"], text=True),
+        "sdk": subprocess.check_output(["xcrun", "--show-sdk-version"], text=True).strip(),
+        "load_commands": subprocess.check_output(["otool", "-l", out], text=True),
+        "dynamic_dependencies": [line.strip().split()[0] for line in deps],
+    }
+    import json
+    (Path(sys.argv[2]) / "intel-build-info.json").write_text(json.dumps(build, sort_keys=True, indent=2)+"\n")
 PY
 printf '%s\n' "$wheel"

@@ -55,3 +55,20 @@ verify_tar_paths() {
         END { if (failures || NR < 2) exit 1 }
     ' "$1"
 }
+
+# Used by the Intel package bootstrap before any network or warm-cache access.
+# No path or digest is accepted from ambient test or caller environment.
+resolve_intel_wheel() (
+    set -eu
+    root="$1/intel-wheel"
+    name=pywhispercpp-1.5.1-cp312-cp312-macosx_14_0_x86_64.whl
+    pin="$root/wheel.sha256"
+    wheel="$root/$name"
+    [ -d "$root" ] && [ ! -L "$root" ] &&
+        [ -f "$pin" ] && [ ! -L "$pin" ] &&
+        [ -f "$wheel" ] && [ ! -L "$wheel" ] || exit 2
+    [ "$(/usr/bin/wc -l <"$pin" | /usr/bin/tr -d ' ')" = 1 ] || exit 2
+    IFS=' ' read -r digest declared extra <"$pin"
+    [ "$declared" = "$name" ] && [ -z "$extra" ] && verify_file "$digest" "$wheel" || exit 2
+    printf '%s\n' "$digest"
+)

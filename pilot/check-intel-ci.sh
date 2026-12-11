@@ -11,13 +11,17 @@ scratch="$(mktemp -d "${RUNNER_TEMP:?}/obs-intel-ci.XXXXXXXX")"
 trap 'rm -rf -- "$scratch"' EXIT
 source pilot/ci_bootstrap/bootstrap_lib.sh
 sh pilot/ci_bootstrap/test_intel_bootstrap.sh
-export ONLY_CI_INTEL_RUNTIME=1
 mkdir "$scratch/builder"
-ONLY_CI_INTEL_WHEEL="$(bash pilot/build-intel-whisper.sh "$scratch/builder")"
-ONLY_CI_INTEL_WHEEL_SHA="$(sha_of "$ONLY_CI_INTEL_WHEEL")"
-export ONLY_CI_INTEL_WHEEL ONLY_CI_INTEL_WHEEL_SHA
-printf 'Exact native Intel scratch wheel SHA256: %s\n' "$ONLY_CI_INTEL_WHEEL_SHA"
-driver="$(sh pilot/ci_bootstrap/runtime-bootstrap.sh "$scratch/driver")"
+wheel="$(bash pilot/build-intel-whisper.sh "$scratch/builder")"
+wheel_sha="$(sha_of "$wheel")"
+printf 'Exact native Intel scratch wheel SHA256: %s\n' "$wheel_sha"
+# A private driver exercises the actual package-local bootstrap contract before
+# package creation. The extracted PKG does not consume any driver wheel path.
+mkdir -p "$scratch/bootstrap/intel-wheel"
+cp pilot/ci_bootstrap/{bootstrap_lib.sh,runtime-bootstrap.sh,x86_64-wav-runtime.lock} "$scratch/bootstrap/"
+cp "$wheel" "$scratch/bootstrap/intel-wheel/"
+printf '%s  %s\n' "$wheel_sha" "${wheel##*/}" > "$scratch/bootstrap/intel-wheel/wheel.sha256"
+driver="$(sh "$scratch/bootstrap/runtime-bootstrap.sh" "$scratch/driver")"
 "$driver" -E -s -B - <<'PY'
 from inspect import signature
 import platform
@@ -28,6 +32,8 @@ PY
 "$driver" -E -s -B pilot/test_apple_watchdog.py
 "$driver" -E -s -B pilot/test_native_spawn.py
 "$driver" -E -s -B pilot/test_verify_native_pkg.py
+"$driver" -E -s -B pilot/test_thin_handoff.py
+"$driver" -E -s -B pilot/test_intel_wheel_receipt.py
 "$driver" -E -s -B pilot/ci_extracted/test_packet_ack.py
 cargo build --locked --offline --release --bin pilot
 lipo target/release/pilot -verify_arch x86_64
@@ -37,6 +43,7 @@ touch "$scratch/whisper-argument/ggml-base.bin"
 OBS_LAN_CI_NATIVE_THIN_PKG=1 OBS_LAN_CI_NATIVE_PILOT_BINARY="$PWD/target/release/pilot" \
 OBS_LAN_CI_HOST_PYTHON="$driver" OBS_LAN_MAC_TEST_ONLY=1 OBS_LAN_MACOS_LIVE_CHECK=0 \
 OBS_LAN_CI_NATIVE_PKG_SMOKE=1 OBS_LAN_CI_NATIVE_PKG_E2E=1 \
+OBS_LAN_CI_THIN_SOURCE_RECEIPT=1 OBS_LAN_CI_INTEL_BUILD_DIR="$scratch/builder" \
 OBS_LAN_CI_NATIVE_THIN_ARGOS=1 OBS_LAN_CI_NATIVE_VOICE_CACHE="$scratch/voice-argument" \
 OBS_LAN_CI_NATIVE_BASE_WEIGHT="$scratch/whisper-argument/ggml-base.bin" \
     bash obs/package-macos.sh x86_64 0.0.1

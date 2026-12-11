@@ -69,7 +69,8 @@ def validate_and_acknowledge(packet, engine, acknowledgement):
 def exercise(exe, pkg_plugin, scratch, voice, weights, *, mode="bundled", argos=False):
     import numpy as np
     import qrcode
-    intel = os.environ.get("ONLY_CI_INTEL_RUNTIME") == "1"
+    import platform
+    intel = platform.machine() == "x86_64"
     root = scratch / "isolated-home"
     state = root / "Library/Application Support/OBS LAN Interpreter"
     plugin = root / "Library/Application Support/obs-studio/plugins/" / pkg_plugin.name

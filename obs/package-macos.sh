@@ -25,7 +25,8 @@ if [[ "$thin_pkg" == 1 ]]; then
     }
 fi
 if [[ "$native_pkg_smoke" == 1 ]]; then
-    [[ ( "$arch" == arm64 || ( "$arch" == x86_64 && "$thin_pkg" == 1 && "${ONLY_CI_INTEL_RUNTIME:-0}" == 1 ) ) &&
+    [[ ( "$arch" == arm64 || ( "$arch" == x86_64 && "$thin_pkg" == 1 && "$thin_receipt" == 1 &&
+           -d "${OBS_LAN_CI_INTEL_BUILD_DIR:-}" ) ) &&
        ( -n "$native_payload" || "$thin_pkg" == 1 ) &&
        -z "${APPLE_APPLICATION_IDENTITY:-}" && -z "${APPLE_INSTALLER_IDENTITY:-}" &&
        -z "${APPLE_NOTARY_KEY_FILE:-}" && -d "${OBS_LAN_CI_NATIVE_VOICE_CACHE:-}" ]] || {
@@ -114,6 +115,10 @@ if [[ -n "$native_payload" || "$thin_pkg" == 1 ]]; then
         lipo "$native/bootstrap-owner" -verify_arch "$arch"
         native_flags+=(-DOBS_LAN_THIN_COMPANION=1)
         if [[ "$thin_receipt" == 1 ]]; then
+            intel_receipt_args=(--arch "$arch")
+            if [[ "$arch" == x86_64 ]]; then
+                intel_receipt_args+=(--intel-build-dir "$OBS_LAN_CI_INTEL_BUILD_DIR")
+            fi
             for executable in "$native/pilot" "$native/bootstrap-owner"; do
                 otool -L "$executable" | tail -n +2 | awk '{print $1}' > "$work/thin-links"
                 if grep -vE '^(/usr/lib/|/System/Library/)' "$work/thin-links"; then
@@ -122,7 +127,8 @@ if [[ -n "$native_payload" || "$thin_pkg" == 1 ]]; then
                 fi
             done
             python3 -B pilot/thin_handoff.py build "$work" "$resources" \
-                --libobs-source "$work/source/$top/libobs" --simde-source "$simde_include/simde"
+                --libobs-source "$work/source/$top/libobs" --simde-source "$simde_include/simde" \
+                "${intel_receipt_args[@]}"
         fi
     else
         ditto "$native_payload" "$native"
@@ -261,7 +267,7 @@ if [[ "$native_pkg_smoke" == 1 ]]; then
             "$OBS_LAN_CI_NATIVE_VOICE_CACHE" "$OBS_LAN_CI_NATIVE_BASE_WEIGHT" "$thin_pkg"
     fi
     if [[ "$thin_receipt" == 1 ]]; then
-        "$driver" -E -s -B pilot/thin_handoff.py verify "$work" "$extracted_resources" --pkg "$out"
+        "$driver" -E -s -B pilot/thin_handoff.py verify "$work" "$extracted_resources" --pkg "$out" --arch "$arch"
     fi
     echo "Private $arch PKG expanded, home-relative plugin loaded, and relocated runtime passed."
     exit 0  # No release output, signing, notarizing, checksum publishing, or installation.
