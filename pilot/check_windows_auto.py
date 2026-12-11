@@ -61,7 +61,7 @@ def exited(pid):
         k.CloseHandle(h)
 
 
-def main(exe, plugin, resources, voice, weights, *, thin=False):
+def main(exe, plugin, resources, voice, weights, argos_archive=None, *, thin=False):
     assert os.name=="nt"
     with tempfile.TemporaryDirectory(prefix="obs-private-windows-", dir=os.environ["LOCALAPPDATA"] if thin else None) as t:
         root=Path(t)
@@ -82,8 +82,15 @@ def main(exe, plugin, resources, voice, weights, *, thin=False):
             ingress=port()
         env={k:v for k,v in os.environ.items() if not k.startswith("OBS_LAN_")}
         env.update(LOCALAPPDATA=str(root),ONLY_CI_HTTP=str(http),OBS_LAN_PILOT_PCM_PORT=str(ingress),
-                   OBS_LAN_FIXTURE_MODEL="base",HTTP_PROXY="http://127.0.0.1:1",HTTPS_PROXY="http://127.0.0.1:1",
-                   ALL_PROXY="http://127.0.0.1:1", NO_PROXY="127.0.0.1")
+                   OBS_LAN_FIXTURE_MODEL="base")
+        if not thin and not os.environ.get("ONLY_CI_ALLOW_UPSTREAM"):
+            env.update(HTTP_PROXY="http://127.0.0.1:1",HTTPS_PROXY="http://127.0.0.1:1",
+                       ALL_PROXY="http://127.0.0.1:1", NO_PROXY="127.0.0.1")
+        if argos_archive:
+            archives=root/"argos-input"
+            archives.mkdir()
+            shutil.copy2(argos_archive,archives/"translate-es_en-1_9.argosmodel")
+            env["ONLY_CI_ARGOS_ARCHIVE"]=str(archives)
         if thin:
             env["ONLY_CI_WINDOWS_OBSERVER"]=str(Path(__file__).with_name("ci_extracted")/"observe_speech.py")
             for proxy in ("HTTP_PROXY","HTTPS_PROXY","ALL_PROXY"):
@@ -118,6 +125,7 @@ def main(exe, plugin, resources, voice, weights, *, thin=False):
             else:
                 raise AssertionError("Radio was not protected")
             for phase in (1,2):
+                engine="argos" if phase==2 and argos_archive else "whisper"
                 with opener.open(f"{base}/stream?{token}",timeout=10) as stream:
                     (root/f"feed-{phase}").touch()
                     until=time.monotonic()+25
@@ -125,8 +133,8 @@ def main(exe, plugin, resources, voice, weights, *, thin=False):
                         if time.monotonic()>until:
                             raise TimeoutError("No translated Spanish clip returned")
                         if line.startswith(b"data: "):
-                            size=validate_and_acknowledge(json.loads(line[6:]),"whisper",root/f"packet-{phase}")
-                            print(f"Phase {phase}: authenticated English WAV {size} bytes",flush=True)
+                            size=validate_and_acknowledge(json.loads(line[6:]),engine,root/f"packet-{phase}")
+                            print(f"Phase {phase}: authenticated {engine} English WAV {size} bytes",flush=True)
                             break
                     else:
                         raise AssertionError("Radio closed before English audio")
@@ -139,9 +147,26 @@ def main(exe, plugin, resources, voice, weights, *, thin=False):
                     assert exited(int((session/"worker-1").read_text())), "Previous speech worker was orphaned"
                     assert hashlib.sha256((session/"qr.png").read_bytes()).digest()==before
                     assert (session/"test-url").read_text(encoding="ascii")==capability
+                    if argos_archive:
+                        worker=int((session/"worker-2").read_text())
+                        assert not (session/"argos-ready").exists() and not exited(worker)
+                        assert (session/"fixture-argos-provider").read_text() in ("installed","overlay")
+                        available=lambda: json.loads((session/"argos.json").read_text())["state"]=="available"
+                        wait(available,limit=8)
+                        (root/"click-argos").touch()
+                        wait((session/"argos-ready").is_file,limit=120)
+                        assert json.loads((session/"argos.json").read_text())["state"]=="ready"
+                        assert int((session/"worker-2").read_text())==worker and not exited(worker)
+                        assert serving(), "Radio was not active after optional work"
+                        assert hashlib.sha256((session/"qr.png").read_bytes()).digest()==before
+                        (root/"select-argos").touch()
             assert owner.wait(timeout=20)==0
             text=(root/"obs.log").read_text(errors="replace")
             assert "0 mismatched block(s)" in text, text[-1800:]
+            if argos_archive:
+                assert "OBS settings selected Argos ES to EN" in text
+                assert not (session/"argos-ready").exists()
+                wait(lambda: exited(int((session/"argos-helper").read_text())),limit=5)
             assert not (session/"qr.png").exists() and not (session/"ready").exists()
             assert json.loads((session/"radio.json").read_text())["state"]=="stopped"
             for generation in (1,2):
@@ -150,7 +175,7 @@ def main(exe, plugin, resources, voice, weights, *, thin=False):
             assert closed(http) and closed(ingress)
             print("Windows filter automatic start, unchanged QR/URL on recovery and bounded owned EOF cleanup verified.")
         except BaseException:
-            for path in (root/"obs.log",*state.glob("native.*/native.log"),*state.glob("native.*/pilot.log")):
+            for path in (root/"obs.log",*state.glob("native.*/native.log"),*state.glob("native.*/pilot.log"),*state.glob("native.*/argos.log")):
                 print(path.name, path.read_text(errors="replace")[-4500:], file=sys.stderr)
             raise
         finally:

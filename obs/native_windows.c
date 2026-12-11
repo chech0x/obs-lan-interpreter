@@ -11,8 +11,11 @@ static SRWLOCK lock = SRWLOCK_INIT;
 static HANDLE child, writer, job;
 static bool attempted;
 static WCHAR run_dir[PATH_CAP], radio[PATH_CAP], qr[PATH_CAP], retry[PATH_CAP], runtime_status[PATH_CAP];
+static WCHAR argos_state[PATH_CAP], argos_marker[PATH_CAP], argos_request[PATH_CAP];
 static char setting[PATH_CAP*3], ready[PATH_CAP*3], model[PATH_CAP*3];
 static const char *failure;
+static const char argos_available[] = "Argos ES a EN: opcional, descarga del modelo y sus dependencias";
+static const char argos_failed[] = "Argos: no se pudo preparar; Whisper sigue activo";
 static const char voice_error[] = "Radio: no se pudo preparar la voz inglesa";
 
 static bool join(WCHAR *out, const WCHAR *dir, const WCHAR *leaf) {
@@ -41,6 +44,8 @@ static bool paths(WCHAR *log) {
     return join(log,run_dir,L"native.log") && join(radio,run_dir,L"radio.json") &&
         join(qr,run_dir,L"show-qr") && join(retry,run_dir,L"retry-voice") &&
         join(runtime_status,run_dir,L"runtime.json") &&
+        join(argos_state,run_dir,L"argos.json") && join(argos_marker,run_dir,L"argos-ready") &&
+        join(argos_request,run_dir,L"prepare-argos") &&
         utf_path(setting,run_dir,L"settings.json") && utf_path(ready,run_dir,L"ready") &&
         utf_path(model,run_dir,L"model.json");
 }
@@ -168,10 +173,30 @@ static bool marker(const WCHAR *path) {
 bool lan_native_qr(void) {return qr[0] && !strcmp(lan_native_status(),"Radio: QR disponible") && marker(qr);}
 bool lan_native_voice_error(void) {return lan_native_status()==voice_error;}
 bool lan_native_retry_voice(void) {return retry[0] && lan_native_voice_error() && marker(retry);}
-bool lan_native_argos(void) {return false;}
-const char *lan_native_argos_status(void) {return "";}
-bool lan_native_argos_can_prepare(void) {return false;}
-bool lan_native_argos_prepare(void) {return false;}
+bool lan_native_argos(void) {
+    DWORD attr = argos_marker[0] ? GetFileAttributesW(argos_marker) : INVALID_FILE_ATTRIBUTES;
+    return attr != INVALID_FILE_ATTRIBUTES && !(attr & (FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT));
+}
+const char *lan_native_argos_status(void) {
+    FILE *f=argos_state[0] ? _wfopen(argos_state,L"rb") : NULL;
+    if (!f) return "";
+    char buf[128]={0};
+    (void)fgets(buf,sizeof(buf),f);
+    fclose(f);
+    if (strstr(buf,"\"available\"")) return argos_available;
+    if (strstr(buf,"\"failed\"")) return argos_failed;
+    if (strstr(buf,"\"downloading\"")) return "Argos: preparando en segundo plano; Whisper sigue activo";
+    if (strstr(buf,"\"ready\"")) return "Argos: listo para traducir de español a inglés";
+    if (strstr(buf,"\"unsupported\"")) return "Argos: dependencias opcionales no disponibles";
+    return "";
+}
+bool lan_native_argos_can_prepare(void) {
+    const char *state=lan_native_argos_status();
+    return state==argos_available || state==argos_failed;
+}
+bool lan_native_argos_prepare(void) {
+    return argos_request[0] && lan_native_argos_can_prepare() && marker(argos_request);
+}
 void lan_native_stop(void) {
     AcquireSRWLockExclusive(&lock);
     if (writer) { CloseHandle(writer); writer=NULL; }

@@ -50,7 +50,7 @@ def ready_for_worker(model, marker=None):
                 (not marker or Path(marker).is_file()))
 
 
-def prepare(model, stage, overlay=None, wheel_lock=None):
+def prepare(model, stage, overlay=None, wheel_lock=None, archive_cache=None):
     """Stage the verified model off to the side, then publish its whole tree."""
     if overlay is not None:
         sys.path.append(str(prepare_overlay(overlay, wheel_lock, stage)))
@@ -62,7 +62,7 @@ def prepare(model, stage, overlay=None, wheel_lock=None):
         return
     if model.is_symlink() or model.parent.is_symlink():
         raise ValueError("Refusing a symbolic-link cache location")
-    candidate = install(stage / "models", stage / "archive")
+    candidate = install(stage / "models", archive_cache or stage / "archive")
     if not verified(candidate):
         raise ValueError("Argos extracted-member integrity verification failed")
     if model.exists():
@@ -123,7 +123,8 @@ if __name__ == "__main__":
     parser.add_argument("stage", type=Path)
     parser.add_argument("--overlay", type=Path)
     parser.add_argument("--wheel-lock", type=Path)
+    parser.add_argument("--archive-cache", type=Path)
     args = parser.parse_args()
     if (args.overlay is None) != (args.wheel_lock is None):
         parser.error("Overlay requires a pinned wheel lock")
-    prepare(args.model, args.stage, args.overlay, args.wheel_lock)
+    prepare(args.model, args.stage, args.overlay, args.wheel_lock, args.archive_cache)

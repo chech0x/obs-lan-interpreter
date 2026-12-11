@@ -16,6 +16,8 @@ import threading
 import qrcode
 
 from native_voice import provision_voice
+from native_argos import maintain, supported, verified
+from argos_overlay import cached, publish
 from supervise_macos import Links, local_transport_check, run, status, urls
 
 
@@ -104,6 +106,53 @@ class Generation:
             self.job=None
 
 
+def argos_inputs(runtime, state, *, available=supported):
+    lock = runtime / "bootstrap/windows-x64-argos-extra.lock"
+    model = state / "argos-v1" / "argos-es-en-1.9"
+    if lock.is_file():
+        return model, state / "argos-overlay", lock
+    return (model, None, None) if available() else None
+
+
+def argos_monitor(work, inputs, stop, *, fixture=False):
+    model, overlay, lock = inputs
+    if fixture:
+        (work/"fixture-argos-observer").touch()
+    def report(directory, value):
+        status(directory, value, "argos")
+    def prepared(path):
+        if not verified(path):
+            return False
+        if overlay is not None:
+            site = cached(overlay, lock)
+            if site is None or stop.is_set():
+                return False
+            publish(work, site)
+        return True
+    def spawn(stage):
+        script = Path(__file__).with_name("native_argos.py")
+        bootstrap = (
+            "import sys,runpy,pathlib; "
+            "assert sys.stdin.buffer.read(1)==b'!'; path=sys.argv.pop(1); "
+            "sys.path.insert(0,str(pathlib.Path(path).parent)); runpy.run_path(path,run_name='__main__')"
+        )
+        argv = [sys.executable,"-E","-s","-B","-c",bootstrap,script,model,stage]
+        if overlay is not None:
+            argv.extend(["--overlay",overlay,"--wheel-lock",lock])
+        if fixture and os.environ.get("ONLY_CI_ARGOS_ARCHIVE"):
+            argv.extend(["--archive-cache",os.environ["ONLY_CI_ARGOS_ARCHIVE"]])
+        with (work/"argos.log").open("ab") as log:
+            task = Generation(argv,dict(os.environ),log)
+        if fixture:
+            (work/"argos-helper").write_text(str(task.child.pid),encoding="ascii")
+        return task
+    try:
+        maintain(work,model,stop.is_set,spawn,lambda child:child.stop(),stop.wait,
+                 report,validate=prepared)
+    except (OSError, ValueError):
+        report(work,"failed")
+
+
 def live(args):
     work=args.run.resolve()
     runtime=args.runtime.resolve()
@@ -189,12 +238,29 @@ def live(args):
                                 return
                     threading.Thread(target=suspend_owned,daemon=True).start()
             return radio
-        run(work,host,ip,key,None,runtime/"pilot.exe",Path(sys.executable),
-            Path(__file__).with_name("worker_macos.py"),models,voice,stop.is_set,launch,
-            local_transport_check,lambda radio: radio.stop(),lambda url,path:qrcode.make(url).save(path),
-            os.startfile,stop.wait,pcm_wav=True,external_links=links,pcm_port=pcm,
-            announce=False)
-        (work/"test-url").unlink(missing_ok=True)
+        optional=argos_inputs(runtime,base)
+        if fixture:
+            (work/"fixture-argos-provider").write_text(
+                "overlay" if optional and optional[1] else "installed" if optional else "none")
+        observer=None
+        if optional:
+            observer=threading.Thread(target=argos_monitor,args=(work,optional,stop),
+                                      kwargs={"fixture":fixture},daemon=True)
+            observer.start()
+        try:
+            run(work,host,ip,key,optional[0] if optional else None,runtime/"pilot.exe",Path(sys.executable),
+                Path(__file__).with_name("worker_macos.py"),models,voice,stop.is_set,launch,
+                local_transport_check,lambda radio: radio.stop(),lambda url,path:qrcode.make(url).save(path),
+                os.startfile,stop.wait,pcm_wav=True,external_links=links,pcm_port=pcm,
+                announce=False,argos_dynamic=True)
+        finally:
+            stop.set()
+            if observer is not None:
+                observer.join(timeout=4.5)
+            (work/"argos-ready").unlink(missing_ok=True)
+            (work/"argos-overlay").unlink(missing_ok=True)
+            (work/"test-url").unlink(missing_ok=True)
+
 
 
 if __name__=="__main__":

@@ -33,3 +33,15 @@ allowed only in the dedicated test build. The authenticated browser radio,
 speech-model status and shared PCM WAV format are exercised with synthetic
 Spanish input and no microphone. Windows mDNS, actual phone reception, normal
 OBS installation and package redistributability are not addressed here.
+
+## Optional Argos
+
+The actual filter can now opt into the package's pinned Windows Argos wheels
+in a separate verified site overlay. The base Python is not modified. Model
+preparation and dependency imports run in a separate bounded owned job; the
+current worker loads Argos only after ready and selection. Whisper remains the
+default. Pass the pinned public Argos archive as the final optional fixture
+argument; the fixture copies and verifies it. Set ONLY_CI_ALLOW_UPSTREAM=1 only
+for the private fixture when testing a clean wheel install. Windows x64 proof
+used the actual filter property action, a clean base runtime, actual pinned
+wheel download, and authenticated English WAV tagged argos.
