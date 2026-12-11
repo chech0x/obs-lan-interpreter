@@ -130,4 +130,3 @@ if __name__ == "__main__":
         foreign.listen()
         exercise(pilot, foreign)
     print("Occupied port left the foreign loopback listener alive.")
-
