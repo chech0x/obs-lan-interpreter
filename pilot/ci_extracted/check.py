@@ -11,6 +11,7 @@ import socket
 import subprocess
 import sys
 import time
+import wave
 from urllib.error import HTTPError
 from urllib.request import ProxyHandler, build_opener
 
@@ -49,7 +50,7 @@ def listen_closed(number):
 
 
 def exercise(exe, pkg_plugin, scratch, voice, weights):
-    import imageio_ffmpeg
+    import numpy as np
     import qrcode
     root = scratch / "isolated-home"
     state = root / "Library/Application Support/OBS LAN Interpreter"
@@ -74,10 +75,14 @@ def exercise(exe, pkg_plugin, scratch, voice, weights):
     controls = scratch / "controls"
     controls.mkdir(mode=0o700)
     pcm_path = controls / "audio.f32"
-    ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
-    subprocess.run([ffmpeg, "-nostdin", "-v", "error", "-i",
-                    source.parent/"fixtures/synthetic-es.wav", "-af", "adelay=600:all=1,apad=pad_dur=3",
-                    "-ar", "48000", "-ac", "1", "-f", "f32le", pcm_path], check=True, timeout=15)
+    with wave.open(str(source.parent / "fixtures/synthetic-es.wav"), "rb") as fixture:
+        assert fixture.getsampwidth() == 2 and fixture.getnchannels() == 1
+        rate = fixture.getframerate()
+        source_pcm = np.frombuffer(fixture.readframes(fixture.getnframes()), dtype="<i2")
+    # Linear resampling is only for this synthetic OBS input, not production audio.
+    frames = np.interp(np.arange(round(len(source_pcm) * 48000 / rate)) * rate / 48000,
+                       np.arange(len(source_pcm)), source_pcm) / 32768.0
+    np.pad(frames, (28800, 144000)).astype("<f4").tofile(pcm_path)
     http, pcm = port(), port()
     while http == pcm:
         pcm = port()
@@ -122,10 +127,14 @@ def exercise(exe, pkg_plugin, scratch, voice, weights):
                                     packet["translation_engine"]) == ("es", "en", "whisper")
                             assert any(token in packet["es"].lower() for token in ("familia", "prueba"))
                             assert any(token in packet["en"].lower() for token in ("family", "test", "radio"))
-                            audio = base64.b64decode(packet["mp3"], validate=True)
-                            subprocess.run([ffmpeg,"-nostdin","-v","error","-i","pipe:0","-f","null","-"],
-                                           input=audio, check=True, timeout=10)
-                            print(f"Phase {phase}: authenticated and decoded English MP3 ({len(audio)} bytes)", flush=True)
+                            assert packet["codec"] == "pcm-wav"
+                            audio = base64.b64decode(packet["audio"], validate=True)
+                            with wave.open(io.BytesIO(audio), "rb") as output:
+                                assert output.getnchannels() == 1 and output.getsampwidth() == 2
+                                count = output.getnframes()
+                                assert 0 < count <= output.getframerate() * 10
+                                assert len(output.readframes(count)) == count * 2
+                            print(f"Phase {phase}: authenticated and decoded English PCM WAV ({len(audio)} bytes)", flush=True)
                             return
                         raise AssertionError("SSE closed without English packet")
 
