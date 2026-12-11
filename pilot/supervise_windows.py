@@ -276,6 +276,10 @@ def live(args):
             observer.start()
         def write_listener(url, qr_path):
             qrcode.make(url).save(qr_path)
+            with contextlib.suppress(OSError):
+                public_qr=work/"qr-public.new.png"
+                qrcode.make(url.split("?",1)[0]).save(public_qr)
+                public_qr.replace(work/"qr-public.png")
             partial = work / "listen-url.new"
             partial.write_text(url + "\n", encoding="ascii")
             partial.replace(work / "listen-url")
@@ -294,6 +298,8 @@ def live(args):
             (work/"test-url").unlink(missing_ok=True)
             (work/"listen-url").unlink(missing_ok=True)
             (work/"listen-url.new").unlink(missing_ok=True)
+            (work/"qr-public.png").unlink(missing_ok=True)
+            (work/"qr-public.new.png").unlink(missing_ok=True)
 
 
 

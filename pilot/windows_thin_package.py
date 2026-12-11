@@ -9,6 +9,7 @@ import re
 import struct
 import subprocess
 import tarfile
+from tempfile import TemporaryDirectory
 import zipfile
 
 from thin_handoff import (ROOT, LICENSE, NOTICE, RUST, tracked_is_safe, write_member,
@@ -74,6 +75,22 @@ def assert_no_fixture(files):
                 raise ValueError(f"Fixture hook present in normal private binary: {key}")
 
 
+def add_cargo_sources(out):
+    """Include exactly locked registry sources so the paired archive builds offline."""
+    with TemporaryDirectory(prefix="obs-interpreter-cargo-") as tmp:
+        tree=Path(tmp)/"vendor"
+        subprocess.run(["cargo","vendor","--locked","--offline","--versioned-dirs",str(tree)],
+                       cwd=ROOT,check=True,stdout=subprocess.DEVNULL)
+        if not tree.is_dir():
+            return
+        for p in sorted(tree.rglob("*")):
+            if p.is_symlink():
+                raise ValueError("Unexpected Cargo source symlink")
+            if p.is_file():
+                write_member(out,"project/vendor/"+p.relative_to(tree).as_posix(),p.read_bytes())
+        config=b'[source.crates-io]\nreplace-with="vendored-sources"\n[source.vendored-sources]\ndirectory="vendor"\n'
+        write_member(out,"project/.cargo/config.toml",config)
+
 def draft(work, module, pilot, owner, build_record=None):
     if subprocess.call(["git", "diff", "--quiet", "HEAD", "--"], cwd=ROOT):
         raise ValueError("Package must be generated against a clean tracked commit")
@@ -118,6 +135,7 @@ def draft(work, module, pilot, owner, build_record=None):
                 if not member.isfile() or not tracked_is_safe(member.name):
                     raise ValueError(f"Unexpected source member {member.name!r}")
                 write_member(out, "project/"+member.name, inp.extractfile(member).read(), member.mode&0o755)
+        add_cargo_sources(out)
         for p in sorted(rustsrc.rglob("*")):
             if p.is_symlink():
                 raise ValueError("Unexpected source symlink")
