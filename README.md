@@ -68,3 +68,7 @@ Desde el micrófono real, di tres frases con pausas. Confirma que la radio las r
 - [Compilación, instaladores y releases](docs/releases.md).
 - [Especificación técnica](SPEC.md).
 - Pruebas Rust: `cargo test --offline`. Prueba nativa de captura Windows: `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\obs\test-windows.ps1`.
+
+## Licencia
+
+El código propio de Interpreter se ofrece bajo [GPL v3 o posterior](LICENSE) (GPL-3.0-or-later). Consulta el [alcance y los requisitos para distribuir](docs/licensing.md).
