@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: mac-live-${{ github.ref }}
+  group: mac-live-${{ github.sha }}
   cancel-in-progress: true
 
 jobs:
@@ -38,6 +38,7 @@ jobs:
         run: |
           set -euo pipefail
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          node pilot/test-playback-queue.cjs
           cargo +"$RUST_TOOLCHAIN" test --locked --offline
           cargo +"$RUST_TOOLCHAIN" build --locked --offline --release --bin pilot
           [[ "$(lipo -archs target/release/pilot)" == arm64 ]]
