@@ -4,6 +4,7 @@ import contextlib
 import ipaddress
 import json
 import os
+import platform
 import re
 import secrets
 import signal
@@ -243,7 +244,7 @@ def live(args):
         if voice is None or stop.is_set():
             return
         models.mkdir(exist_ok=True, mode=0o700)
-        wheels = root / "bootstrap/arm64-argos-extra.lock"
+        wheels = root / "bootstrap" / f"{platform.machine()}-argos-extra.lock"
         overlay = state / "argos-overlay" if wheels.is_file() else None
         argos = state / "argos-v1" / "argos-es-en-1.9" if overlay is not None or supported() else None
         monitor = None

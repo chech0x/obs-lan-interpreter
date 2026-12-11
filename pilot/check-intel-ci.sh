@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# No installer, uploads, artifacts, Apple credentials or live OBS.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[[ "${GITHUB_ACTIONS:-}" == true && "${OBS_LAN_CI_NATIVE_SMOKE:-}" == 1 &&
+   "$(uname -s)" == Darwin && "$(uname -m)" == x86_64 ]] || exit 2
+[[ "$(/usr/sbin/sysctl -in sysctl.proc_translated 2>/dev/null || true)" != 1 ]] || exit 2
+[[ "$(rustc -vV | sed -n 's/^host: //p')" == x86_64-apple-darwin ]]
+umask 077
+scratch="$(mktemp -d "${RUNNER_TEMP:?}/obs-intel-ci.XXXXXXXX")"
+trap 'rm -rf -- "$scratch"' EXIT
+source pilot/ci_bootstrap/bootstrap_lib.sh
+sh pilot/ci_bootstrap/test_intel_bootstrap.sh
+export ONLY_CI_INTEL_RUNTIME=1
+mkdir "$scratch/builder"
+ONLY_CI_INTEL_WHEEL="$(bash pilot/build-intel-whisper.sh "$scratch/builder")"
+ONLY_CI_INTEL_WHEEL_SHA="$(sha_of "$ONLY_CI_INTEL_WHEEL")"
+export ONLY_CI_INTEL_WHEEL ONLY_CI_INTEL_WHEEL_SHA
+printf 'Exact native Intel scratch wheel SHA256: %s\n' "$ONLY_CI_INTEL_WHEEL_SHA"
+driver="$(sh pilot/ci_bootstrap/runtime-bootstrap.sh "$scratch/driver")"
+"$driver" -E -s -B - <<'PY'
+from inspect import signature
+import platform
+from pywhispercpp.model import Model
+assert platform.machine() == "x86_64"
+assert "extract_probability" in signature(Model.transcribe).parameters
+PY
+"$driver" -E -s -B pilot/test_apple_watchdog.py
+"$driver" -E -s -B pilot/test_native_spawn.py
+"$driver" -E -s -B pilot/test_verify_native_pkg.py
+"$driver" -E -s -B pilot/ci_extracted/test_packet_ack.py
+cargo build --locked --offline --release --bin pilot
+lipo target/release/pilot -verify_arch x86_64
+# Scratch validator inputs only. Actual Intel cold HOME starts empty.
+mkdir "$scratch/voice-argument" "$scratch/whisper-argument"
+touch "$scratch/whisper-argument/ggml-base.bin"
+OBS_LAN_CI_NATIVE_THIN_PKG=1 OBS_LAN_CI_NATIVE_PILOT_BINARY="$PWD/target/release/pilot" \
+OBS_LAN_CI_HOST_PYTHON="$driver" OBS_LAN_MAC_TEST_ONLY=1 OBS_LAN_MACOS_LIVE_CHECK=0 \
+OBS_LAN_CI_NATIVE_PKG_SMOKE=1 OBS_LAN_CI_NATIVE_PKG_E2E=1 \
+OBS_LAN_CI_NATIVE_THIN_ARGOS=1 OBS_LAN_CI_NATIVE_VOICE_CACHE="$scratch/voice-argument" \
+OBS_LAN_CI_NATIVE_BASE_WEIGHT="$scratch/whisper-argument/ggml-base.bin" \
+    bash obs/package-macos.sh x86_64 0.0.1

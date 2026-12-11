@@ -29,7 +29,7 @@ static bool phase_ready(const char *directory, unsigned phase, obs_source_t *fil
     char marker[4096];
     int length = snprintf(marker, sizeof(marker), "%s/feed-%u", directory, phase);
     if (length < 0 || (size_t)length >= sizeof(marker)) return false;
-    const uint64_t deadline = os_gettime_ns() + 400000000000ull;
+    const uint64_t deadline = os_gettime_ns() + 620000000000ull;
     bool requested_argos = false;
     while (os_gettime_ns() < deadline) {
         if (!requested_argos && phase == 2 && fixture_marker(directory, "click-argos")) {

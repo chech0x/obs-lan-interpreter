@@ -20,15 +20,16 @@ if [[ "$thin_pkg" == 1 ]]; then
     [[ "$native_pkg_smoke" == 1 && -z "$native_payload" && -x "$thin_pilot" &&
        "${OBS_LAN_CI_NATIVE_PKG_E2E:-0}" == 1 && -x "${OBS_LAN_CI_HOST_PYTHON:-}" &&
        "${OBS_LAN_MACOS_LIVE_CHECK:-0}" != 1 ]] || {
-        echo 'Thin mode requires the separate private ARM64 extraction/E2E recipe.' >&2
+        echo 'Thin mode requires the separate private native extraction/E2E recipe.' >&2
         exit 6
     }
 fi
 if [[ "$native_pkg_smoke" == 1 ]]; then
-    [[ "$arch" == arm64 && ( -n "$native_payload" || "$thin_pkg" == 1 ) &&
+    [[ ( "$arch" == arm64 || ( "$arch" == x86_64 && "$thin_pkg" == 1 && "${ONLY_CI_INTEL_RUNTIME:-0}" == 1 ) ) &&
+       ( -n "$native_payload" || "$thin_pkg" == 1 ) &&
        -z "${APPLE_APPLICATION_IDENTITY:-}" && -z "${APPLE_INSTALLER_IDENTITY:-}" &&
        -z "${APPLE_NOTARY_KEY_FILE:-}" && -d "${OBS_LAN_CI_NATIVE_VOICE_CACHE:-}" ]] || {
-        echo 'Test package requires native ARM64 inputs, private voice cache and no signing/notary credentials.' >&2
+        echo 'Test package requires pinned native inputs, private voice cache and no signing/notary credentials.' >&2
         exit 6
     }
 fi
@@ -99,7 +100,7 @@ plutil -lint "$plug/Contents/Info.plist"
 native_sources=(obs/plugin.c)
 native_flags=(-DOBS_LAN_NONBUNDLED_COMPANION=1)
 if [[ -n "$native_payload" || "$thin_pkg" == 1 ]]; then
-    [[ "$arch" == arm64 && ( -d "$native_payload" || "$thin_pkg" == 1 ) ]] || {
+    [[ "$thin_pkg" == 1 || ( "$arch" == arm64 && -d "$native_payload" ) ]] || {
         echo 'The optional bundled companion requires an Apple Silicon payload directory.' >&2; exit 6;
     }
     native="$resources/native-runtime"
@@ -107,9 +108,10 @@ if [[ -n "$native_payload" || "$thin_pkg" == 1 ]]; then
     if [[ "$thin_pkg" == 1 ]]; then
         mkdir -p "$native/bootstrap"
         install -m 755 "$thin_pilot" "$native/pilot"
-        cp pilot/ci_bootstrap/{bootstrap_lib.sh,runtime-bootstrap.sh,arm64-wav-runtime.lock,arm64-argos-extra.lock,README.md} "$native/bootstrap/"
-        clang -std=c11 -arch arm64 -mmacosx-version-min=14.0 -O2 pilot/ci_bootstrap/owner.c -o "$native/bootstrap-owner"
-        lipo "$native/bootstrap-owner" -verify_arch arm64
+        cp pilot/ci_bootstrap/{bootstrap_lib.sh,runtime-bootstrap.sh,README.md} "$native/bootstrap/"
+        cp "pilot/ci_bootstrap/$arch-wav-runtime.lock" "pilot/ci_bootstrap/$arch-argos-extra.lock" "$native/bootstrap/"
+        clang -std=c11 -arch "$arch" -mmacosx-version-min=14.0 -O2 pilot/ci_bootstrap/owner.c -o "$native/bootstrap-owner"
+        lipo "$native/bootstrap-owner" -verify_arch "$arch"
         native_flags+=(-DOBS_LAN_THIN_COMPANION=1)
         if [[ "$thin_receipt" == 1 ]]; then
             for executable in "$native/pilot" "$native/bootstrap-owner"; do
@@ -127,7 +129,7 @@ if [[ -n "$native_payload" || "$thin_pkg" == 1 ]]; then
     fi
     mkdir -p "$native/scripts"
     cp pilot/{worker_macos.py,worker.py,settings_contract.py,speech_gate.py,mac_assets.py,mac_translation.py,mac_argos.py,argos_assets.py,mac_model_state.py,supervise_macos.py,native_voice.py,native_argos.py,argos_overlay.py,wav_packet.py,MACOS-NOTICES.md} "$native/scripts/"
-    lipo "$native/pilot" -verify_arch arm64
+    lipo "$native/pilot" -verify_arch "$arch"
     if [[ "$thin_pkg" != 1 ]]; then
     [[ -x "$native/python/bin/python3.12" ]]
     lipo "$native/python/bin/python3.12" -verify_arch arm64
@@ -231,17 +233,17 @@ if [[ -n "${APPLE_INSTALLER_IDENTITY:-}" ]]; then pkg_args+=(--sign "$APPLE_INST
 productbuild "${pkg_args[@]}" "$out"
 pkgutil --expand-full "$out" "$work/expanded"
 if [[ "$native_pkg_smoke" == 1 ]]; then
-    extracted="$(python3 -B pilot/verify_native_pkg.py "$work/expanded" "$marketing_version" "$thin_pkg")"
+    extracted="$(python3 -B pilot/verify_native_pkg.py "$work/expanded" "$marketing_version" "$thin_pkg" "$arch")"
     extracted_bin="$extracted/Contents/MacOS/obs-lan-interpreter"
     extracted_resources="$extracted/Contents/Resources"
     extracted_runtime="$extracted_resources/native-runtime"
     cmp "$bin" "$extracted_bin"
     codesign --verify --strict "$extracted"
-    lipo "$extracted_bin" -verify_arch arm64
-    lipo "$extracted_runtime/pilot" -verify_arch arm64
+    lipo "$extracted_bin" -verify_arch "$arch"
+    lipo "$extracted_runtime/pilot" -verify_arch "$arch"
     OBS_LAN_NATIVE_CAPTURE_ONLY=1 "$work/smoke" "$extracted_bin" "$extracted_resources" "$extracted_runtime"
     if [[ "$thin_pkg" == 1 ]]; then
-        lipo "$extracted_runtime/bootstrap-owner" -verify_arch arm64
+        lipo "$extracted_runtime/bootstrap-owner" -verify_arch "$arch"
         echo "Verified scratch-only thin PKG size: $(wc -c < "$out" | tr -d ' ') bytes"
         driver="$OBS_LAN_CI_HOST_PYTHON"
     else
@@ -251,7 +253,7 @@ if [[ "$native_pkg_smoke" == 1 ]]; then
     fi
     if [[ "${OBS_LAN_CI_NATIVE_PKG_E2E:-0}" == 1 ]]; then
         [[ -f "${OBS_LAN_CI_NATIVE_BASE_WEIGHT:-}" ]] || exit 6
-        clang -std=c11 -arch arm64 -O2 -DOBS_LAN_FIXTURE_STAGED_FEED=1 "${includes[@]}" \
+        clang -std=c11 -arch "$arch" -O2 -DOBS_LAN_FIXTURE_STAGED_FEED=1 "${includes[@]}" \
             pilot/feed-obs.c "$libobs" "-Wl,-rpath,$frameworks" -o "$work/extracted-feed"
         mkdir "$work/e2e"
         "$driver" -E -s -B pilot/ci_extracted/check.py \
@@ -261,7 +263,7 @@ if [[ "$native_pkg_smoke" == 1 ]]; then
     if [[ "$thin_receipt" == 1 ]]; then
         "$driver" -E -s -B pilot/thin_handoff.py verify "$work" "$extracted_resources" --pkg "$out"
     fi
-    echo 'Private ARM64 PKG expanded, home-relative plugin loaded, and relocated runtime passed.'
+    echo "Private $arch PKG expanded, home-relative plugin loaded, and relocated runtime passed."
     exit 0  # No release output, signing, notarizing, checksum publishing, or installation.
 fi
 payload_bin="$(find "$work/expanded" -type f -path '*/obs-lan-interpreter.plugin/Contents/MacOS/obs-lan-interpreter' -print)"

@@ -69,6 +69,7 @@ def validate_and_acknowledge(packet, engine, acknowledgement):
 def exercise(exe, pkg_plugin, scratch, voice, weights, *, mode="bundled", argos=False):
     import numpy as np
     import qrcode
+    intel = os.environ.get("ONLY_CI_INTEL_RUNTIME") == "1"
     root = scratch / "isolated-home"
     state = root / "Library/Application Support/OBS LAN Interpreter"
     plugin = root / "Library/Application Support/obs-studio/plugins/" / pkg_plugin.name
@@ -87,9 +88,12 @@ def exercise(exe, pkg_plugin, scratch, voice, weights, *, mode="bundled", argos=
         subprocess.run(["/usr/bin/codesign", "--verify", "--strict", plugin], check=True, timeout=25)
         state.mkdir(mode=0o700)
         cache = state / "voice-ljspeech"
-        shutil.copytree(voice, cache)
-        (state/"models").mkdir(mode=0o700)
-        shutil.copy2(weights, state/"models/ggml-base.bin")
+        if not intel:
+            shutil.copytree(voice, cache)
+            (state/"models").mkdir(mode=0o700)
+            shutil.copy2(weights, state/"models/ggml-base.bin")
+        else:
+            assert mode == "thin-cold" and not cache.exists() and not (state/"models").exists()
         if mode == "thin-cold":
             assert not (state/"upstream-runtime").exists()
     previous = set(state.glob("native.*"))
@@ -123,7 +127,7 @@ def exercise(exe, pkg_plugin, scratch, voice, weights, *, mode="bundled", argos=
                 run = until("Filter did not start its owned native companion",
                             lambda: next((p.parent for p in state.glob("native.*/test-url")
                                           if p.parent not in previous), None),
-                            seconds=330 if mode == "thin-cold" else 45)
+                            seconds=(440 if intel else 330) if mode == "thin-cold" else 45)
                 if mode.startswith("thin-"):
                     assert json.loads((run/"runtime.json").read_text())["state"] == "ready"
                     python = Path((run/"bootstrap.receipt").read_text().strip()).resolve(strict=True)
@@ -144,12 +148,14 @@ def exercise(exe, pkg_plugin, scratch, voice, weights, *, mode="bundled", argos=
                 assert url.startswith(listening + "/?key=")
                 query = "?" + url.split("/?",1)[1]
 
+                model_phases = set()
                 def ready():
                     stage = json.loads((run/"radio.json").read_text())["state"]
                     if stage != "ready" or not (run/"ready").is_file():
                         return False
                     with opener.open(listening + "/model" + query, timeout=.6) as r:
                         state = json.load(r)
+                    model_phases.add(state.get("state"))
                     return state.get("state") == "ready" and state.get("active") == "base"
 
                 def check_packet(phase, engine="whisper"):
@@ -171,7 +177,14 @@ def exercise(exe, pkg_plugin, scratch, voice, weights, *, mode="bundled", argos=
                             f"SSE closed without English packet: phase={phase} expected={engine} "
                             f"feeder_done={(controls/f'fed-{phase}').exists()} owner_exit={owner.poll()}")
 
-                until("Initial companion did not become healthy", ready)
+                until("Initial companion did not become healthy", ready,
+                      seconds=150 if intel and mode == "thin-cold" else 30)
+                if intel:
+                    assert (state/"voice-ljspeech"/"en_US-ljspeech-medium.onnx").is_file()
+                    assert (state/"models"/"ggml-base.bin").is_file()
+                    assert ("downloading" in model_phases) == (mode == "thin-cold"), model_phases
+                    print(f"{mode}: Intel Whisper model states verified ({sorted(p for p in model_phases if p)})",
+                          flush=True)
                 expected = io.BytesIO()
                 qrcode.make(url).save(expected, format="PNG")
                 before = (run/"qr.png").read_bytes()

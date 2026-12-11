@@ -9,7 +9,9 @@ PLUGIN = Path("Library/Application Support/obs-studio/plugins/obs-lan-interprete
 IDENTIFIER = "io.github.chech0x.obs-lan-interpreter"
 
 
-def verify(expanded, version, *, thin=False):
+def verify(expanded, version, *, thin=False, arch="arm64"):
+    assert arch in ("arm64", "x86_64")
+    assert arch == "arm64" or thin, "Native Intel candidate is scratch-only thin mode"
     expanded = expanded.resolve(strict=True)
     product = ElementTree.parse(expanded / "Distribution").getroot()
     domains = product.find("domains")
@@ -18,7 +20,7 @@ def verify(expanded, version, *, thin=False):
         "enable_anywhere": "false"
     }, "Package must be home-domain only"
     options = product.find("options")
-    assert options is not None and options.get("hostArchitectures") == "arm64"
+    assert options is not None and options.get("hostArchitectures") == arch
     refs = product.findall("pkg-ref")
     components = [(ref.get("id"), (ref.text or "").strip().removeprefix("#"))
                   for ref in refs if (ref.text or "").strip()]
@@ -39,7 +41,7 @@ def verify(expanded, version, *, thin=False):
     assert metadata["CFBundlePackageType"] == "BNDL"
     runtime = plugin / "Contents/Resources/native-runtime"
     components = ("bootstrap-owner", "bootstrap/runtime-bootstrap.sh", "bootstrap/bootstrap_lib.sh",
-                  "bootstrap/arm64-wav-runtime.lock") if thin else ("python/bin/python3.12",)
+                  f"bootstrap/{arch}-wav-runtime.lock") if thin else ("python/bin/python3.12",)
     for relative in (*components, "pilot", "scripts/native_voice.py",
                      "scripts/supervise_macos.py", "scripts/worker_macos.py", "scripts/native_argos.py", "scripts/argos_overlay.py"):
         assert (runtime / relative).is_file(), f"Missing relocatable payload: {relative}"
@@ -62,4 +64,4 @@ def verify(expanded, version, *, thin=False):
 
 
 if __name__ == "__main__":
-    print(verify(Path(sys.argv[1]), sys.argv[2], thin=sys.argv[3:] == ["1"]))
+    print(verify(Path(sys.argv[1]), sys.argv[2], thin=sys.argv[3:4] == ["1"], arch=sys.argv[4] if len(sys.argv) > 4 else "arm64"))

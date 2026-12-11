@@ -52,6 +52,20 @@ class PackageLayout(unittest.TestCase):
         with self.assertRaises(AssertionError):
             verify(self.expanded, "0.0.1", thin=True)
 
+    def test_amd64_thin_requires_its_own_architecture_and_lock(self):
+        self.make_thin()
+        dist = self.expanded / "Distribution"
+        dist.write_text(dist.read_text().replace('hostArchitectures="arm64"', 'hostArchitectures="x86_64"'))
+        with self.assertRaises(AssertionError):
+            verify(self.expanded, "0.0.1", thin=True)
+        with self.assertRaises(AssertionError):
+            verify(self.expanded, "0.0.1", thin=True, arch="x86_64")
+        (self.runtime / "bootstrap/arm64-wav-runtime.lock").unlink()
+        (self.runtime / "bootstrap/x86_64-wav-runtime.lock").touch()
+        self.assertEqual(verify(self.expanded, "0.0.1", thin=True, arch="x86_64"), self.plugin.resolve())
+        with self.assertRaises(AssertionError):
+            verify(self.expanded, "0.0.1", arch="x86_64")
+
     def test_matches_home_relative_obs_plugin(self):
         self.assertEqual(verify(self.expanded, "0.0.1"), self.plugin.resolve())
 
