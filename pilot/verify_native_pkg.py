@@ -9,7 +9,7 @@ PLUGIN = Path("Library/Application Support/obs-studio/plugins/obs-lan-interprete
 IDENTIFIER = "io.github.chech0x.obs-lan-interpreter"
 
 
-def verify(expanded, version):
+def verify(expanded, version, *, thin=False):
     expanded = expanded.resolve(strict=True)
     product = ElementTree.parse(expanded / "Distribution").getroot()
     domains = product.find("domains")
@@ -38,9 +38,13 @@ def verify(expanded, version):
     assert metadata["CFBundleVersion"] == version
     assert metadata["CFBundlePackageType"] == "BNDL"
     runtime = plugin / "Contents/Resources/native-runtime"
-    for relative in ("python/bin/python3.12", "pilot", "scripts/native_voice.py",
+    components = ("bootstrap-owner", "bootstrap/runtime-bootstrap.sh", "bootstrap/bootstrap_lib.sh",
+                  "bootstrap/arm64-wav-runtime.lock") if thin else ("python/bin/python3.12",)
+    for relative in (*components, "pilot", "scripts/native_voice.py",
                      "scripts/supervise_macos.py", "scripts/worker_macos.py", "scripts/native_argos.py"):
         assert (runtime / relative).is_file(), f"Missing relocatable payload: {relative}"
+    if thin:
+        assert not (runtime / "python").exists(), "Thin package unexpectedly redistributed CPython"
     for addition in ("models", "voice", "argos"):
         assert not (runtime / addition).exists(), "Model data must stay outside the package"
     for entry in payload.rglob("*"):
@@ -52,8 +56,10 @@ def verify(expanded, version):
             model = (name.startswith("ggml-") and name.endswith(".bin")) or "argos-es-en" in name
             voice = ("lessac" in name or "ljspeech" in name) and ".onnx" in name
             assert not (model or voice), "Unexpected model data"
+            if thin:
+                assert not name.endswith((".whl", ".so", ".dylib", ".onnx")), "Unexpected third-party runtime"
     return plugin
 
 
 if __name__ == "__main__":
-    print(verify(Path(sys.argv[1]), sys.argv[2]))
+    print(verify(Path(sys.argv[1]), sys.argv[2], thin=sys.argv[3:] == ["1"]))

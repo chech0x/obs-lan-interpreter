@@ -109,6 +109,25 @@ static bool read_python(const char *receipt, const char *cache, char *output) {
     return !strncmp(output, owned, n) && output[n] == '/' && access(output, X_OK) == 0;
 }
 
+static int claim_cache(const char *cache) {
+    struct stat info;
+    if (mkdir(cache, 0700) && errno != EEXIST) return -1;
+    if (lstat(cache, &info) || !S_ISDIR(info.st_mode) || info.st_uid != getuid() ||
+        (info.st_mode & 0077)) return -1;
+    char lock_path[PATH_MAX];
+    if (!path(lock_path, cache, ".prepare.lock")) return -1;
+    int fd = open(lock_path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0) return -1;
+    struct flock lock = {.l_type = F_WRLCK, .l_whence = SEEK_SET};
+    while (!closed(0)) {
+        if (fcntl(fd, F_SETLK, &lock) == 0) return fd;
+        if (errno != EAGAIN && errno != EACCES && errno != EINTR) break;
+        if (closed(100)) break;
+    }
+    close(fd);
+    return -1;
+}
+
 int main(int argc, char **argv) {
     /* <bundled bootstrap script> <private cache> <session run> <resources-native-runtime> */
     if (argc != 5) return 2;
@@ -119,7 +138,11 @@ int main(int argc, char **argv) {
         !path(helper, runtime, "scripts/supervise_macos.py")) return 2;
     while (!closed(0)) {
         state(run, "preparing-runtime");
-        if (!prepare(script, cache, receipt) && read_python(receipt, cache, python)) {
+        int cache_lock = claim_cache(cache);
+        bool prepared = cache_lock >= 0 && !closed(0) && !prepare(script, cache, receipt) &&
+                        read_python(receipt, cache, python);
+        if (cache_lock >= 0) close(cache_lock);
+        if (prepared) {
             if (closed(0)) break;
             state(run, "ready");
             execl(python, python, "-E", "-s", "-B", helper, "--run", run,

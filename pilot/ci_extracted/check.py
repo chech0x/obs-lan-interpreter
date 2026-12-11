@@ -49,30 +49,34 @@ def listen_closed(number):
         return probe.connect_ex(("127.0.0.1", number)) != 0
 
 
-def exercise(exe, pkg_plugin, scratch, voice, weights):
+def exercise(exe, pkg_plugin, scratch, voice, weights, *, mode="bundled"):
     import numpy as np
     import qrcode
     root = scratch / "isolated-home"
     state = root / "Library/Application Support/OBS LAN Interpreter"
     plugin = root / "Library/Application Support/obs-studio/plugins/" / pkg_plugin.name
-    plugin.parent.mkdir(parents=True)
-    subprocess.run(["/usr/bin/ditto", pkg_plugin, plugin], check=True, timeout=120)
     binary = plugin / "Contents/MacOS/obs-lan-interpreter"
     resources = plugin / "Contents/Resources"
     scripts = resources / "native-runtime/scripts"
     source = Path(__file__).resolve().parent
-    (scripts / "supervise_macos.py").rename(scripts / "supervise_macos_impl.py")
-    shutil.copy2(source/"companion.py", scripts/"supervise_macos.py")
-    shutil.copy2(source/"observe_speech.py", scripts/"observe_speech.py")
-    # Only reseal the scratch copy containing the injected entrypoint.
-    subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", plugin], check=True, timeout=40)
-    subprocess.run(["/usr/bin/codesign", "--verify", "--strict", plugin], check=True, timeout=25)
-    state.mkdir(mode=0o700)
-    cache = state / "voice-ljspeech"
-    shutil.copytree(voice, cache)
-    (state/"models").mkdir(mode=0o700)
-    shutil.copy2(weights, state/"models/ggml-base.bin")
-    controls = scratch / "controls"
+    if mode != "thin-warm":
+        plugin.parent.mkdir(parents=True)
+        subprocess.run(["/usr/bin/ditto", pkg_plugin, plugin], check=True, timeout=120)
+        (scripts / "supervise_macos.py").rename(scripts / "supervise_macos_impl.py")
+        shutil.copy2(source/"companion.py", scripts/"supervise_macos.py")
+        shutil.copy2(source/"observe_speech.py", scripts/"observe_speech.py")
+        # Only reseal the scratch copy containing the injected entrypoint.
+        subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", plugin], check=True, timeout=40)
+        subprocess.run(["/usr/bin/codesign", "--verify", "--strict", plugin], check=True, timeout=25)
+        state.mkdir(mode=0o700)
+        cache = state / "voice-ljspeech"
+        shutil.copytree(voice, cache)
+        (state/"models").mkdir(mode=0o700)
+        shutil.copy2(weights, state/"models/ggml-base.bin")
+        if mode == "thin-cold":
+            assert not (state/"upstream-runtime").exists()
+    previous = set(state.glob("native.*"))
+    controls = scratch / ("controls-" + mode)
     controls.mkdir(mode=0o700)
     pcm_path = controls / "audio.f32"
     with wave.open(str(source.parent / "fixtures/synthetic-es.wav"), "rb") as fixture:
@@ -89,16 +93,35 @@ def exercise(exe, pkg_plugin, scratch, voice, weights):
     env = {k:v for k,v in os.environ.items() if not k.startswith("OBS_LAN_")}
     env.update(HOME=str(root), ONLY_CI_EXTRACTED_INTERPRETER="1", ONLY_CI_HTTP=str(http),
                OBS_LAN_PILOT_PCM_PORT=str(pcm), OBS_LAN_FIXTURE_MODEL="base")
-    for key in ("http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
-        env[key] = "http://127.0.0.1:1"
-    env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1"
+    if mode != "thin-cold":
+        for key in ("http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+            env[key] = "http://127.0.0.1:1"
+        env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1"
     opener = build_opener(ProxyHandler({}))
-    with (scratch/"fixture.log").open("wb") as log:
+    fixture_log = scratch/("fixture-"+mode+".log")
+    with fixture_log.open("wb") as log:
         with subprocess.Popen([exe, pcm_path, binary, resources, controls], cwd=root,
                               env=env, stdout=log, stderr=log) as owner:
             try:
                 run = until("Filter did not start its owned native companion",
-                            lambda: next(state.glob("native.*/test-url"), None)).parent
+                            lambda: next((p.parent for p in state.glob("native.*/test-url")
+                                          if p.parent not in previous), None),
+                            seconds=330 if mode == "thin-cold" else 45)
+                if mode.startswith("thin-"):
+                    assert json.loads((run/"runtime.json").read_text())["state"] == "ready"
+                    python = Path((run/"bootstrap.receipt").read_text().strip()).resolve(strict=True)
+                    assert python.is_relative_to((state/"upstream-runtime").resolve(strict=True))
+                    assert python.name == "python3.12"
+                    manifest = python.parents[2]/"payload.sha256"
+                    fingerprint = (str(python), hashlib.sha256(manifest.read_bytes()).hexdigest(),
+                                   manifest.stat().st_mtime_ns)
+                    report = scratch/"thin-cache.json"
+                    if mode == "thin-cold":
+                        report.write_text(json.dumps(fingerprint))
+                    else:
+                        assert json.loads(report.read_text()) == list(fingerprint), "Warm run rebuilt runtime"
+                    print(mode + ": verified existing versioned cache" if mode == "thin-warm"
+                          else mode + ": verified upstream runtime prepared", flush=True)
                 listening = f"http://127.0.0.1:{http}"
                 url = (run/"test-url").read_text(encoding="ascii")
                 assert url.startswith(listening + "/?key=")
@@ -160,7 +183,7 @@ def exercise(exe, pkg_plugin, scratch, voice, weights):
                 assert hashlib.sha256((run/"qr.png").read_bytes()).digest() == qr_sha
                 check_packet(2)
                 assert owner.wait(timeout=30) == 0
-                report = (scratch/"fixture.log").read_text(errors="replace")
+                report = fixture_log.read_text(errors="replace")
                 assert "0 mismatched block(s)" in report and "OBS original verified:" in report
                 assert not (run/"ready").exists() and not (run/"qr.png").exists()
                 assert json.loads((run/"radio.json").read_text())["state"] == "stopped"
@@ -170,7 +193,7 @@ def exercise(exe, pkg_plugin, scratch, voice, weights):
                 assert not (run/"radio-3").exists()
                 print("Same QR+address, original PCM intact, authenticated audio across recovery, all owned children exited.", flush=True)
             except Exception:
-                for path in (scratch/"fixture.log", *state.glob("native.*/native.log"),
+                for path in (fixture_log, *state.glob("native.*/native.log"),
                              *state.glob("native.*/pilot.log")):
                     if path.is_file():
                         detail = path.read_text(errors="replace")[-5000:]
@@ -188,4 +211,10 @@ def exercise(exe, pkg_plugin, scratch, voice, weights):
 
 
 if __name__ == "__main__":
-    exercise(*map(Path, sys.argv[1:]))
+    paths = tuple(map(Path, sys.argv[1:6]))
+    thin = sys.argv[6:] == ["1"]
+    if thin:
+        exercise(*paths, mode="thin-cold")
+        exercise(*paths, mode="thin-warm")
+    else:
+        exercise(*paths)

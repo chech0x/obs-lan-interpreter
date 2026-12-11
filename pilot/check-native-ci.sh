@@ -89,8 +89,19 @@ sys.path.insert(0, "pilot")
 from mac_assets import FILES, fetch_one
 fetch_one(Path(sys.argv[1]), "ggml-base.bin", FILES["ggml-base.bin"])
 PY
-# Assemble, expand and exercise a private package without model weights.
-OBS_LAN_MAC_BUNDLED_RUNTIME="$runtime" OBS_LAN_MAC_TEST_ONLY=1 OBS_LAN_MACOS_LIVE_CHECK=0 \
-OBS_LAN_CI_NATIVE_PKG_SMOKE=1 OBS_LAN_CI_NATIVE_VOICE_CACHE="$scratch/voice-cache" \
-OBS_LAN_CI_NATIVE_PKG_E2E=1 OBS_LAN_CI_NATIVE_BASE_WEIGHT="$scratch/whisper-cache/ggml-base.bin" \
-    bash obs/package-macos.sh arm64 0.0.1
+# Mutually exclusive jobs: thin bootstrap vs. the existing bundled fallback.
+if [[ "${OBS_LAN_CI_NATIVE_THIN_ONLY:-0}" == 1 ]]; then
+    sh pilot/ci_bootstrap/test_bootstrap.sh
+    "$python" -E -s -B pilot/ci_bootstrap/test_owner.py
+    OBS_LAN_CI_NATIVE_THIN_PKG=1 OBS_LAN_CI_NATIVE_PILOT_BINARY="$runtime/pilot" \
+    OBS_LAN_CI_HOST_PYTHON="$python" OBS_LAN_MAC_TEST_ONLY=1 OBS_LAN_MACOS_LIVE_CHECK=0 \
+    OBS_LAN_CI_NATIVE_PKG_SMOKE=1 OBS_LAN_CI_NATIVE_VOICE_CACHE="$scratch/voice-cache" \
+    OBS_LAN_CI_NATIVE_PKG_E2E=1 OBS_LAN_CI_NATIVE_BASE_WEIGHT="$scratch/whisper-cache/ggml-base.bin" \
+        bash obs/package-macos.sh arm64 0.0.1
+else
+    # Assemble, expand and exercise a private package without model weights.
+    OBS_LAN_MAC_BUNDLED_RUNTIME="$runtime" OBS_LAN_MAC_TEST_ONLY=1 OBS_LAN_MACOS_LIVE_CHECK=0 \
+    OBS_LAN_CI_NATIVE_PKG_SMOKE=1 OBS_LAN_CI_NATIVE_VOICE_CACHE="$scratch/voice-cache" \
+    OBS_LAN_CI_NATIVE_PKG_E2E=1 OBS_LAN_CI_NATIVE_BASE_WEIGHT="$scratch/whisper-cache/ggml-base.bin" \
+        bash obs/package-macos.sh arm64 0.0.1
+fi

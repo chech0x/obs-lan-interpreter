@@ -28,6 +28,10 @@ static char voice_retry[PATH_MAX], argos_request[PATH_MAX], argos_state[PATH_MAX
 static const char argos_available[] = "Argos ES a EN: opcional, descarga de 285 MB";
 static const char argos_failed[] = "Argos: no se pudo preparar; Whisper sigue activo";
 static const char voice_error[] = "Radio: no se pudo preparar la voz inglesa";
+#ifdef OBS_LAN_THIN_COMPANION
+static char runtime_state[PATH_MAX], runtime_retry[PATH_MAX], runtime_cache[PATH_MAX];
+static const char runtime_error[] = "Radio: no se pudo preparar el motor local";
+#endif
 static bool attempted;
 static const char *error_status = NULL;
 
@@ -59,7 +63,13 @@ static bool create_paths(void) {
            join(argos, sizeof(argos), run, "argos-ready") &&
            join(voice_retry, sizeof(voice_retry), run, "retry-voice") &&
            join(argos_request, sizeof(argos_request), run, "prepare-argos") &&
-           join(argos_state, sizeof(argos_state), run, "argos.json");
+           join(argos_state, sizeof(argos_state), run, "argos.json")
+#ifdef OBS_LAN_THIN_COMPANION
+           && join(runtime_state, sizeof(runtime_state), run, "runtime.json")
+           && join(runtime_retry, sizeof(runtime_retry), run, "retry-runtime")
+           && join(runtime_cache, sizeof(runtime_cache), state, "upstream-runtime")
+#endif
+           ;
 }
 
 bool lan_native_start(const char *runtime) {
@@ -73,8 +83,13 @@ bool lan_native_start(const char *runtime) {
     char python[PATH_MAX], helper[PATH_MAX];
     int owner_pipe[2] = {-1, -1};
     if (!runtime || runtime[0] != '/' ||
+#ifdef OBS_LAN_THIN_COMPANION
+        !join(python, sizeof(python), runtime, "bootstrap-owner") ||
+        !join(helper, sizeof(helper), runtime, "bootstrap/runtime-bootstrap.sh") ||
+#else
         !join(python, sizeof(python), runtime, "python/bin/python3.12") ||
         !join(helper, sizeof(helper), runtime, "scripts/supervise_macos.py") ||
+#endif
         access(python, X_OK) || access(helper, R_OK)) {
         error_status = "Radio: paquete local incompleto";
         goto failed;
@@ -99,8 +114,12 @@ bool lan_native_start(const char *runtime) {
         &actions, STDERR_FILENO, native_log, O_WRONLY | O_CREAT | O_APPEND, 0600);
     if (!setup) setup = posix_spawn_file_actions_adddup2(&actions, owner_pipe[0], STDIN_FILENO);
     if (!setup) setup = posix_spawn_file_actions_addclose(&actions, owner_pipe[1]);
+#ifdef OBS_LAN_THIN_COMPANION
+    char *const argv[] = {python, helper, runtime_cache, run, (char *)runtime, NULL};
+#else
     char *const argv[] = {python, "-E", "-s", "-B", helper, "--run", run,
                           "--runtime", (char *)runtime, NULL};
+#endif
     if (!setup) setup = posix_spawn(&child, python, &actions, &attrs, argv, environ);
     posix_spawnattr_destroy(&attrs);
     posix_spawn_file_actions_destroy(&actions);
@@ -127,7 +146,21 @@ const char *lan_native_path(const char *name) {
 const char *lan_native_status(void) {
     if (error_status) return error_status;
     FILE *f = radio[0] ? fopen(radio, "r") : NULL;
-    if (!f) return "Radio: preparando compañero local";
+    if (!f) {
+#ifdef OBS_LAN_THIN_COMPANION
+        FILE *bootstrap = runtime_state[0] ? fopen(runtime_state, "r") : NULL;
+        if (bootstrap) {
+            char state[128] = {0};
+            (void)fgets(state, sizeof(state), bootstrap);
+            fclose(bootstrap);
+            if (strstr(state, "\"runtime-error\"")) return runtime_error;
+            if (strstr(state, "\"stopped\"")) return "Radio: detenida";
+        }
+        return "Radio: preparando el motor local (primera vez requiere Internet)";
+#else
+        return "Radio: preparando compañero local";
+#endif
+    }
     char buf[128] = {0};
     (void)fgets(buf, sizeof(buf), f);
     fclose(f);
@@ -141,6 +174,20 @@ const char *lan_native_status(void) {
     if (strstr(buf, "\"stopped\"")) return "Radio: detenida";
     return "Radio: iniciando";
 }
+
+#ifdef OBS_LAN_THIN_COMPANION
+bool lan_native_runtime_error(void) {
+    return lan_native_status() == runtime_error;
+}
+
+bool lan_native_retry_runtime(void) {
+    if (!runtime_retry[0] || !lan_native_runtime_error()) return false;
+    int fd = open(runtime_retry, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0) return false;
+    close(fd);
+    return true;
+}
+#endif
 
 bool lan_native_voice_error(void) {
     return lan_native_status() == voice_error;

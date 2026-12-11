@@ -73,6 +73,14 @@ static bool native_qr_button(obs_properties_t *props, obs_property_t *button, vo
     return true;
 }
 
+#ifdef OBS_LAN_THIN_COMPANION
+static bool native_runtime_retry_button(obs_properties_t *props, obs_property_t *button, void *opaque) {
+    (void)props; (void)button; (void)opaque;
+    lan_native_retry_runtime();
+    return false;
+}
+#endif
+
 static bool native_voice_retry_button(obs_properties_t *props, obs_property_t *button, void *opaque) {
     (void)props; (void)button; (void)opaque;
     lan_native_retry_voice();
@@ -416,6 +424,11 @@ static obs_properties_t *capture_properties(void *opaque) {
 #if defined(__APPLE__) && defined(OBS_LAN_BUNDLED_COMPANION)
     if (uses_native_pilot()) {
         obs_properties_add_text(p, "native_radio_info", lan_native_status(), OBS_TEXT_INFO);
+#ifdef OBS_LAN_THIN_COMPANION
+        obs_property_t *runtime_retry = obs_properties_add_button(
+            p, "retry_runtime", "Reintentar preparar el motor local", native_runtime_retry_button);
+        obs_property_set_visible(runtime_retry, lan_native_runtime_error());
+#endif
         obs_property_t *voice_retry = obs_properties_add_button(
             p, "retry_voice", "Reintentar preparar la voz inglesa", native_voice_retry_button);
         obs_property_set_visible(voice_retry, lan_native_voice_error());

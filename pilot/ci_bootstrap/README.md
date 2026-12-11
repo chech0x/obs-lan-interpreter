@@ -1,6 +1,11 @@
 # Apple Silicon upstream-runtime prototype
 
 No release gate change, no installer was published or cleared for release.
+There is now a separate, explicitly selected GitHub Actions thin-package
+fixture. It builds an unsigned scratch PKG, verifies that the expanded
+bundle contains no third-party Python runtime or wheels, and runs real
+headless OBS cold followed by warm with external proxies forced closed.
+This remains a test fixture, not a candidate to publish.
 
 A future single user-home PKG would carry our OBS filter, Rust radio, owned
 bootstrap, shell, signed lock manifests, helper scripts/docs, and the required
@@ -37,9 +42,11 @@ wheels. It is metadata, not active. A separate opt-in private dependency layer
 with verified native imports and the currently supported 285 MB model-download
 flow is needed before claiming Argos support in bootstrapped mode.
 
-Still needed: a distinct experimental PKG assembly, native properties wiring
-for runtime.json/retry-runtime, a shared-cache lock and explicit repair policy,
-and hosted ARM64 cold/warm-offline and actual extracted OBS E2E. The script
+The test-only plugin can now spawn the owned bootstrap with a per-user fcntl
+preparation lock and separate runtime preparing/error/retry controls. Runtime
+files are still cached outside the app bundle. Still needed: a green hosted
+ARM64 cold/warm-offline and actual extracted OBS E2E run, a separate explicit
+repair policy, and licensing/disclosure review. The script
 fails closed on damaged published cache instead of overwriting it. Do not use
 protected directories or treat the current bundled CI package as using this
 route. No signing, notarization, physical Mac or phone playback was tested.

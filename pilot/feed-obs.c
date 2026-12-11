@@ -19,7 +19,7 @@ static bool phase_ready(const char *directory, unsigned phase) {
     char marker[4096];
     int length = snprintf(marker, sizeof(marker), "%s/feed-%u", directory, phase);
     if (length < 0 || (size_t)length >= sizeof(marker)) return false;
-    const uint64_t deadline = os_gettime_ns() + 75000000000ull;
+    const uint64_t deadline = os_gettime_ns() + 360000000000ull;
     while (os_gettime_ns() < deadline) {
         FILE *f = fopen(marker, "rb");
         if (f) { fclose(f); return true; }

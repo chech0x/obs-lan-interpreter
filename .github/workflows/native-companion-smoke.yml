@@ -10,6 +10,11 @@ on:
         type: boolean
         default: false
 
+      with_thin:
+        description: Also test upstream-only thin PKG, cold and offline-warm
+        type: boolean
+        default: false
+
 permissions:
   contents: read
 
@@ -32,3 +37,22 @@ jobs:
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
           bash pilot/check-native-ci.sh
       # No artifact upload or publishing. The staging script deletes its scratch.
+
+  thin-runtime-smoke:
+    if: ${{ inputs.with_thin }}
+    runs-on: macos-26
+    timeout-minutes: 35
+    env:
+      OBS_LAN_CI_NATIVE_SMOKE: '1'
+      OBS_LAN_CI_NATIVE_THIN_ONLY: '1'
+      RUSTUP_TOOLCHAIN: '1.100.1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the private thin PKG on ARM64, cold then warm offline
+        shell: bash
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          bash pilot/check-native-ci.sh
+      # No artifact upload or publishing.

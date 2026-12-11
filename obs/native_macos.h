@@ -14,6 +14,10 @@ bool lan_native_argos_can_prepare(void);
 bool lan_native_argos_prepare(void);
 bool lan_native_voice_error(void);
 bool lan_native_retry_voice(void);
+#ifdef OBS_LAN_THIN_COMPANION
+bool lan_native_runtime_error(void);
+bool lan_native_retry_runtime(void);
+#endif
 void lan_native_stop(void);
 
 #endif

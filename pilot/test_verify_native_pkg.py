@@ -32,6 +32,26 @@ class PackageLayout(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.touch()
 
+    def make_thin(self):
+        (self.runtime / "python/bin/python3.12").unlink()
+        (self.runtime / "python/bin").rmdir()
+        (self.runtime / "python").rmdir()
+        (self.runtime / "bootstrap").mkdir()
+        for name in ("bootstrap-owner", "bootstrap/runtime-bootstrap.sh",
+                     "bootstrap/bootstrap_lib.sh", "bootstrap/arm64-wav-runtime.lock"):
+            (self.runtime / name).touch()
+
+    def test_thin_home_payload_excludes_python_and_wheels(self):
+        self.make_thin()
+        self.assertEqual(verify(self.expanded, "0.0.1", thin=True), self.plugin.resolve())
+        (self.runtime / "unapproved.whl").touch()
+        with self.assertRaises(AssertionError):
+            verify(self.expanded, "0.0.1", thin=True)
+        (self.runtime / "unapproved.whl").unlink()
+        (self.runtime / "python").mkdir()
+        with self.assertRaises(AssertionError):
+            verify(self.expanded, "0.0.1", thin=True)
+
     def test_matches_home_relative_obs_plugin(self):
         self.assertEqual(verify(self.expanded, "0.0.1"), self.plugin.resolve())
 

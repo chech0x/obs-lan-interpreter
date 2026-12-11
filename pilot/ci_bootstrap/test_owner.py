@@ -32,7 +32,7 @@ class Owner(unittest.TestCase):
         self.cache = self.root / "cache"
         self.app = self.root / "app"
         for root in (self.run, self.cache, self.app/"scripts"):
-            root.mkdir(parents=True)
+            root.mkdir(parents=True, mode=0o700)
         self.bin = self.root / "owner"
         subprocess.run(["cc", "-std=c11", "-D_XOPEN_SOURCE=700",
                         "-Wall", "-Wextra", "-Werror", ROOT/"owner.c", "-o", self.bin],
@@ -46,9 +46,10 @@ class Owner(unittest.TestCase):
             "p=Path(sys.argv[sys.argv.index('--run')+1])\n"
             "(p/'exec').touch()\nassert os.read(0, 100) == b''\n(p/'eof').touch()\n")
 
-    def launch(self, recipe):
-        self.shell.write_text(recipe)
-        child = subprocess.Popen([self.bin, self.shell, self.cache, self.run, self.app],
+    def launch(self, recipe, *, run=None, shell=None):
+        shell = self.shell if shell is None else shell
+        shell.write_text(recipe)
+        child = subprocess.Popen([self.bin, shell, self.cache, run or self.run, self.app],
                                  stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
         self.addCleanup(self.finish, child)
         return child
@@ -75,6 +76,21 @@ class Owner(unittest.TestCase):
         self.assertEqual(self.status(), "ready")
         self.finish(child)
         self.assertTrue((self.run/"eof").is_file())
+
+    def test_private_cache_serializes_two_owners(self):
+        first = self.launch(f'touch "{self.root}/first-entered"\n'
+                            'trap "exit 0" TERM\nwhile :; do sleep 1; done\n')
+        until((self.root/"first-entered").exists)
+        another_run = self.root/"another"
+        another_run.mkdir()
+        second = self.launch(f'touch "{self.root}/second-entered"\nexit 4\n',
+                             run=another_run, shell=self.root/"other.sh")
+        until((another_run/"runtime.json").exists)
+        time.sleep(.35)
+        self.assertFalse((self.root/"second-entered").exists())
+        self.finish(first)
+        until((self.root/"second-entered").exists)
+        self.finish(second)
 
     def test_owner_eof_prevents_activation(self):
         child = self.launch(f'touch "{self.run}/downloading"\n'
