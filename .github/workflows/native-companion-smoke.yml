@@ -51,7 +51,7 @@ jobs:
     env:
       OBS_LAN_CI_NATIVE_SMOKE: '1'
       OBS_LAN_CI_NATIVE_THIN_ONLY: '1'
-      OBS_LAN_CI_NATIVE_THIN_ARGOS: ${{ inputs.with_thin_argos && '1' || '0' }}
+      OBS_LAN_CI_NATIVE_THIN_ARGOS: ${{ (inputs.with_thin_argos || (github.event_name == 'push' && github.ref == 'refs/heads/test/interpreter-thin-smoke')) && '1' || '0' }}
       RUSTUP_TOOLCHAIN: '1.100.1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
