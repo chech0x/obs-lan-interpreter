@@ -1,0 +1,256 @@
+"""Drive real libOBS and signed scratch bundle through a private two-phase test."""
+import base64
+import hashlib
+import io
+import json
+import os
+import re
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import wave
+from urllib.error import HTTPError
+from urllib.request import ProxyHandler, build_opener
+
+
+def until(description, check, *, seconds=30):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            result = check()
+        except (OSError, ValueError):
+            result = None
+        if result:
+            return result
+        time.sleep(.1)
+    raise TimeoutError(description)
+
+
+def port():
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        return listener.getsockname()[1]
+
+
+def gone(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    return False
+
+
+def listen_closed(number):
+    with socket.socket() as probe:
+        probe.settimeout(.2)
+        return probe.connect_ex(("127.0.0.1", number)) != 0
+
+
+def validate_and_acknowledge(packet, engine, acknowledgement):
+    """Test fixture release signal: a packet must pass every assertion first."""
+    assert (packet["source_lang"], packet["target_lang"],
+            packet["translation_engine"]) == ("es", "en", engine)
+    assert any(token in packet["es"].lower() for token in ("familia", "prueba"))
+    assert any(token in packet["en"].lower() for token in ("family", "test", "radio"))
+    assert packet["codec"] == "pcm-wav"
+    audio = base64.b64decode(packet["audio"], validate=True)
+    with wave.open(io.BytesIO(audio), "rb") as output:
+        assert output.getnchannels() == 1 and output.getsampwidth() == 2
+        count = output.getnframes()
+        assert 0 < count <= output.getframerate() * 10
+        assert len(output.readframes(count)) == count * 2
+    acknowledgement.touch()
+    return len(audio)
+
+
+def exercise(exe, pkg_plugin, scratch, voice, weights, *, mode="bundled", argos=False):
+    import numpy as np
+    import qrcode
+    root = scratch / "isolated-home"
+    state = root / "Library/Application Support/OBS LAN Interpreter"
+    plugin = root / "Library/Application Support/obs-studio/plugins/" / pkg_plugin.name
+    binary = plugin / "Contents/MacOS/obs-lan-interpreter"
+    resources = plugin / "Contents/Resources"
+    scripts = resources / "native-runtime/scripts"
+    source = Path(__file__).resolve().parent
+    if mode != "thin-warm":
+        plugin.parent.mkdir(parents=True)
+        subprocess.run(["/usr/bin/ditto", pkg_plugin, plugin], check=True, timeout=120)
+        (scripts / "supervise_macos.py").rename(scripts / "supervise_macos_impl.py")
+        shutil.copy2(source/"companion.py", scripts/"supervise_macos.py")
+        shutil.copy2(source/"observe_speech.py", scripts/"observe_speech.py")
+        # Only reseal the scratch copy containing the injected entrypoint.
+        subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", plugin], check=True, timeout=40)
+        subprocess.run(["/usr/bin/codesign", "--verify", "--strict", plugin], check=True, timeout=25)
+        state.mkdir(mode=0o700)
+        cache = state / "voice-ljspeech"
+        shutil.copytree(voice, cache)
+        (state/"models").mkdir(mode=0o700)
+        shutil.copy2(weights, state/"models/ggml-base.bin")
+        if mode == "thin-cold":
+            assert not (state/"upstream-runtime").exists()
+    previous = set(state.glob("native.*"))
+    controls = scratch / ("controls-" + mode)
+    controls.mkdir(mode=0o700)
+    pcm_path = controls / "audio.f32"
+    with wave.open(str(source.parent / "fixtures/synthetic-es.wav"), "rb") as fixture:
+        assert fixture.getsampwidth() == 2 and fixture.getnchannels() == 1
+        rate = fixture.getframerate()
+        source_pcm = np.frombuffer(fixture.readframes(fixture.getnframes()), dtype="<i2")
+    # Linear resampling is only for this synthetic OBS input, not production audio.
+    frames = np.interp(np.arange(round(len(source_pcm) * 48000 / rate)) * rate / 48000,
+                       np.arange(len(source_pcm)), source_pcm) / 32768.0
+    np.pad(frames, (28800, 144000)).astype("<f4").tofile(pcm_path)
+    http, pcm = port(), port()
+    while http == pcm:
+        pcm = port()
+    env = {k:v for k,v in os.environ.items() if not k.startswith("OBS_LAN_")}
+    env.update(HOME=str(root), ONLY_CI_EXTRACTED_INTERPRETER="1", ONLY_CI_HTTP=str(http),
+               OBS_LAN_PILOT_PCM_PORT=str(pcm), OBS_LAN_FIXTURE_MODEL="base")
+    if mode != "thin-cold":
+        for key in ("http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+            env[key] = "http://127.0.0.1:1"
+        env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1"
+    opener = build_opener(ProxyHandler({}))
+    fixture_log = scratch/("fixture-"+mode+".log")
+    with fixture_log.open("wb") as log:
+        with subprocess.Popen([exe, pcm_path, binary, resources, controls], cwd=root,
+                              env=env, stdout=log, stderr=log) as owner:
+            try:
+                run = until("Filter did not start its owned native companion",
+                            lambda: next((p.parent for p in state.glob("native.*/test-url")
+                                          if p.parent not in previous), None),
+                            seconds=330 if mode == "thin-cold" else 45)
+                if mode.startswith("thin-"):
+                    assert json.loads((run/"runtime.json").read_text())["state"] == "ready"
+                    python = Path((run/"bootstrap.receipt").read_text().strip()).resolve(strict=True)
+                    assert python.is_relative_to((state/"upstream-runtime").resolve(strict=True))
+                    assert python.name == "python3.12"
+                    manifest = python.parents[2]/"payload.sha256"
+                    fingerprint = (str(python), hashlib.sha256(manifest.read_bytes()).hexdigest(),
+                                   manifest.stat().st_mtime_ns)
+                    report = scratch/"thin-cache.json"
+                    if mode == "thin-cold":
+                        report.write_text(json.dumps(fingerprint))
+                    else:
+                        assert json.loads(report.read_text()) == list(fingerprint), "Warm run rebuilt runtime"
+                    print(mode + ": verified existing versioned cache" if mode == "thin-warm"
+                          else mode + ": verified upstream runtime prepared", flush=True)
+                listening = f"http://127.0.0.1:{http}"
+                url = (run/"test-url").read_text(encoding="ascii")
+                assert url.startswith(listening + "/?key=")
+                query = "?" + url.split("/?",1)[1]
+
+                def ready():
+                    stage = json.loads((run/"radio.json").read_text())["state"]
+                    if stage != "ready" or not (run/"ready").is_file():
+                        return False
+                    with opener.open(listening + "/model" + query, timeout=.6) as r:
+                        state = json.load(r)
+                    return state.get("state") == "ready" and state.get("active") == "base"
+
+                def check_packet(phase, engine="whisper"):
+                    with opener.open(listening + "/stream" + query, timeout=7) as stream:
+                        assert stream.headers.get_content_type() == "text/event-stream"
+                        (controls/f"feed-{phase}").touch()
+                        deadline = time.monotonic() + 20
+                        for line in stream:
+                            if time.monotonic() > deadline:
+                                raise TimeoutError("No translated packet before deadline")
+                            if not line.startswith(b"data: "):
+                                continue
+                            packet = json.loads(line[6:])
+                            size = validate_and_acknowledge(packet, engine, controls/f"packet-{phase}")
+                            print(f"Phase {phase}: authenticated and decoded {engine} English PCM WAV "
+                                  f"({size} bytes)", flush=True)
+                            return
+                        raise AssertionError(
+                            f"SSE closed without English packet: phase={phase} expected={engine} "
+                            f"feeder_done={(controls/f'fed-{phase}').exists()} owner_exit={owner.poll()}")
+
+                until("Initial companion did not become healthy", ready)
+                expected = io.BytesIO()
+                qrcode.make(url).save(expected, format="PNG")
+                before = (run/"qr.png").read_bytes()
+                assert before == expected.getvalue(), "QR does not encode the expected listening URL"
+                qr_sha = hashlib.sha256(before).digest()
+                unauthenticated = listening + "/stream"
+                try:
+                    opener.open(unauthenticated, timeout=1).close()
+                except HTTPError as exc:
+                    assert exc.code == 403
+                else:
+                    raise AssertionError("Missing-key stream was not protected")
+                check_packet(1)
+                until("First source did not finish", (controls/"fed-1").exists)
+                (run/"suspend-owned").touch()
+                until("Owned unresponsive transport was not replaced", (run/"radio-2").exists, seconds=30)
+                until("Replacement transport did not restore model readiness", ready)
+                assert (run/"test-url").read_text(encoding="ascii") == url
+                assert hashlib.sha256((run/"qr.png").read_bytes()).digest() == qr_sha
+                if argos:
+                    worker = int((run/"worker-2").read_text())
+                    assert not gone(worker)
+                    if mode == "thin-cold":
+                        assert not (run/"argos-ready").exists()
+                        (controls/"click-argos").touch()  # The real filter property callback posts request.
+                    until("Optional Argos did not establish a verified model and overlay",
+                          (run/"argos-ready").is_file, seconds=260 if mode == "thin-cold" else 30)
+                    assert not gone(worker) and int((run/"worker-2").read_text()) == worker
+                    assert ready(), "Whisper/radio did not remain active during preparation"
+                    assert (run/"test-url").read_text(encoding="ascii") == url
+                    assert hashlib.sha256((run/"qr.png").read_bytes()).digest() == qr_sha
+                    site = Path((run/"argos-overlay").read_text()).resolve(strict=True)
+                    assert site.is_relative_to((state/"argos-overlay").resolve(strict=True))
+                    overlay_summary = site.parent/"payload.json"
+                    fingerprint = (str(site), hashlib.sha256(overlay_summary.read_bytes()).hexdigest(),
+                                   overlay_summary.stat().st_mtime_ns)
+                    receipt = scratch/"thin-argos-cache.json"
+                    if mode == "thin-cold":
+                        receipt.write_text(json.dumps(fingerprint))
+                    else:
+                        assert json.loads(receipt.read_text()) == list(fingerprint), "Warm reinstalled Argos"
+                    (controls/"select-argos").touch()  # Actual filter sets its settings.
+                check_packet(2, engine="argos" if argos else "whisper")
+                assert owner.wait(timeout=30) == 0
+                report = fixture_log.read_text(errors="replace")
+                assert "0 mismatched block(s)" in report and "OBS original verified:" in report
+                if argos:
+                    assert "OBS settings selected Argos ES to EN" in report
+                assert not (run/"ready").exists() and not (run/"qr.png").exists()
+                assert json.loads((run/"radio.json").read_text())["state"] == "stopped"
+                pids = [int((run/f"{kind}-{n}").read_text()) for kind in ("radio","worker") for n in (1,2)]
+                until("Owned radio or speech process survived OBS closure", lambda: all(map(gone,pids)), seconds=10)
+                until("Listener survived OBS closure", lambda: listen_closed(http) and listen_closed(pcm), seconds=5)
+                assert not (run/"radio-3").exists()
+                print("Same QR+address, original PCM intact, authenticated audio across recovery, all owned children exited.", flush=True)
+            except Exception:
+                for path in (fixture_log, *state.glob("native.*/native.log"),
+                             *state.glob("native.*/pilot.log"), *state.glob("native.*/argos.log")):
+                    if path.is_file():
+                        detail = path.read_text(errors="replace")[-5000:]
+                        safe = re.sub(r"key=[a-fA-F0-9]{32}", "key=[redacted]", detail)
+                        print(f"--- {path.name} (tail) ---\n{safe}", file=sys.stderr)
+                raise
+            finally:
+                if owner.poll() is None:
+                    owner.terminate()
+                    try:
+                        owner.wait(timeout=8)
+                    except subprocess.TimeoutExpired:
+                        owner.kill()
+                        owner.wait(timeout=5)
+
+
+if __name__ == "__main__":
+    paths = tuple(map(Path, sys.argv[1:6]))
+    thin = sys.argv[6:] == ["1"]
+    if thin:
+        argos = os.environ.get("OBS_LAN_CI_NATIVE_THIN_ARGOS") == "1"
+        exercise(*paths, mode="thin-cold", argos=argos)
+        exercise(*paths, mode="thin-warm", argos=argos)
+    else:
+        exercise(*paths)

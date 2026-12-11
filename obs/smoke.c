@@ -1,8 +1,10 @@
 #include <obs.h>
 #include "capture.h"
 #include <util/platform.h>
+#include <util/bmem.h>
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 typedef bool (*take_fn)(obs_source_t *, struct lan_block *);
@@ -30,8 +32,15 @@ int main(int argc, char **argv) {
     struct obs_audio_info audio = {48000, SPEAKERS_STEREO};
     if (!obs_startup("en-US", NULL, NULL) || !obs_reset_audio(&audio)) return 2;
     obs_module_t *module = NULL;
-    if (argc != 3) return 1;
+    if (argc != 3 && argc != 4) return 1;
     if (obs_open_module(&module, argv[1], argv[2]) != 0 || !obs_init_module(module)) return 3;
+    if (argc == 4) {
+        char *discovered = obs_find_module_file(module, "native-runtime");
+        bool correct = discovered && !strcmp(discovered, argv[3]);
+        bfree(discovered);
+        if (!correct) return 16;
+        puts("OBS discovered native-runtime through the extracted module resources");
+    }
     take_fn take = (take_fn)os_dlsym(obs_get_module_lib(module), "lan_capture_take");
     if (!take) return 4;
     obs_register_source(&input_info);
@@ -44,7 +53,7 @@ int main(int argc, char **argv) {
 #ifdef __APPLE__
     const char *default_model = "base";
 #else
-    const char *default_model = "small";
+    const char *default_model = getenv("OBS_LAN_NATIVE_CAPTURE_ONLY") ? "base" : "small";
 #endif
     bool props_ok = properties &&
         obs_property_get_type(obs_properties_get(properties, "source_language")) == OBS_PROPERTY_LIST &&
@@ -52,6 +61,10 @@ int main(int argc, char **argv) {
         obs_property_get_type(obs_properties_get(properties, "whisper_model")) == OBS_PROPERTY_LIST &&
         obs_property_get_type(obs_properties_get(properties, "keywords")) == OBS_PROPERTY_TEXT &&
         obs_property_get_type(obs_properties_get(properties, "radio_status")) == OBS_PROPERTY_BUTTON &&
+        obs_property_list_item_count(obs_properties_get(properties, "fixed_lan_access")) == 3 &&
+        obs_property_get_type(obs_properties_get(properties, "copy_original_caption")) == OBS_PROPERTY_BUTTON &&
+        obs_property_get_type(obs_properties_get(properties, "copy_translated_caption")) == OBS_PROPERTY_BUTTON &&
+        !strcmp(obs_data_get_string(settings, "fixed_lan_access"), "radio-overlays") &&
         strstr(obs_property_description(obs_properties_get(properties, "radio_status")), "inactiva") &&
         !strcmp(obs_data_get_string(settings, "source_language"), "es") &&
         !strcmp(obs_data_get_string(settings, "target_language"), "en") &&

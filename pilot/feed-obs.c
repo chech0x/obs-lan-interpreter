@@ -14,13 +14,52 @@ static void verify(void *unused,obs_source_t *source,const struct audio_data *a,
     (void)unused;(void)source;
     passed=!muted&&a->data[0]&&a->frames==expected_count&&!memcmp(a->data[0],expected,a->frames*sizeof(float));
 }
+#ifdef OBS_LAN_FIXTURE_STAGED_FEED
+static bool fixture_marker(const char *directory, const char *name) {
+    char path[4096];
+    int size = snprintf(path, sizeof(path), "%s/%s", directory, name);
+    if (size < 0 || (size_t)size >= sizeof(path)) return false;
+    FILE *marker = fopen(path, "rb");
+    if (!marker) return false;
+    fclose(marker);
+    return true;
+}
+
+static bool phase_ready(const char *directory, unsigned phase, obs_source_t *filter) {
+    char marker[4096];
+    int length = snprintf(marker, sizeof(marker), "%s/feed-%u", directory, phase);
+    if (length < 0 || (size_t)length >= sizeof(marker)) return false;
+    const uint64_t deadline = os_gettime_ns() + 400000000000ull;
+    bool requested_argos = false;
+    while (os_gettime_ns() < deadline) {
+        if (!requested_argos && phase == 2 && fixture_marker(directory, "click-argos")) {
+            obs_properties_t *props = obs_source_properties(filter);
+            obs_property_t *button = props ? obs_properties_get(props, "prepare_argos") : NULL;
+            if (button && obs_property_visible(button)) {
+                obs_property_button_clicked(button, filter);
+                requested_argos = true;
+            }
+            if (props) obs_properties_destroy(props);
+        }
+        FILE *f = fopen(marker, "rb");
+        if (f) { fclose(f); return true; }
+        os_sleep_ms(50);
+    }
+    return false;
+}
+#endif
+
 int main(int argc,char **argv){
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(OBS_LAN_FIXTURE_STAGED_FEED)
     if(argc!=2)return 1;
     FILE *in=NULL;if(fopen_s(&in,argv[1],"rb")||!in)return 1;
     const char *module_path="./obs-lan-interpreter.dll", *resources=".";
 #else
+#ifdef OBS_LAN_FIXTURE_STAGED_FEED
+    if(argc!=5)return 1;
+#else
     if(argc!=4)return 1;
+#endif
     FILE *in=fopen(argv[1],"rb");if(!in)return 1;
     const char *module_path=argv[2], *resources=argv[3];
 #endif
@@ -74,20 +113,75 @@ int main(int argc,char **argv){
         obs_source_update(filter,config);obs_data_release(config);
     }
     obs_source_filter_add(src,filter);obs_source_add_audio_capture_callback(src,verify,NULL);
-    uint64_t now=os_gettime_ns(),nframes=0;
+    uint64_t nframes=0;
     unsigned differences=0;
-    float samples[480];size_t n;
-    while((n=fread(samples,sizeof(float),480,in))>0){
-        struct obs_source_audio audio={.data={(const uint8_t *)samples},.frames=(uint32_t)n,
-          .speakers=SPEAKERS_MONO,.format=AUDIO_FORMAT_FLOAT_PLANAR,.samples_per_sec=48000,
-          .timestamp=now+nframes*1000000000ull/48000};
-        expected=samples;expected_count=n;passed=false;obs_source_output_audio(src,&audio);
-        if(!passed)++differences;nframes+=n;
-        os_sleepto_ns(now+nframes*1000000000ull/48000);
+    unsigned repeats = 1;
+#ifdef OBS_LAN_FIXTURE_STAGED_FEED
+    repeats = 2;
+#endif
+    float samples[480];
+    for (unsigned phase = 1; phase <= repeats; ++phase) {
+#ifdef OBS_LAN_FIXTURE_STAGED_FEED
+        if (!phase_ready(argv[4], phase, filter)) return 17;
+        obs_properties_t *live = obs_source_properties(filter);
+        obs_property_t *ready = live ? obs_properties_get(live, "radio_status") : NULL;
+        bool active = ready && strstr(obs_property_description(ready), "Radio activa");
+        bool qr = live && obs_properties_get(live, "radio_qr");
+        if (phase == 2 && fixture_marker(argv[4], "select-argos")) {
+            obs_property_t *engine = live ? obs_properties_get(live, "translation_engine") : NULL;
+            bool offered = false;
+            for (size_t n = 0; engine && n < obs_property_list_item_count(engine); ++n)
+                if (!strcmp("argos", obs_property_list_item_string(engine, n))) offered = true;
+            if (!offered) {
+                if (live) obs_properties_destroy(live);
+                return 21;
+            }
+            obs_data_t *selected = obs_source_get_settings(filter);
+            obs_data_set_string(selected, "translation_engine", "argos");
+            obs_source_update(filter, selected);
+            obs_data_release(selected);
+            puts("OBS settings selected Argos ES to EN");
+        }
+        if (live) obs_properties_destroy(live);
+        if (!active || !qr) return 19;
+        rewind(in);
+#endif
+        uint64_t now = os_gettime_ns(), phase_frames = 0;
+        size_t n;
+        while((n=fread(samples,sizeof(float),480,in))>0){
+            struct obs_source_audio audio={.data={(const uint8_t *)samples},.frames=(uint32_t)n,
+              .speakers=SPEAKERS_MONO,.format=AUDIO_FORMAT_FLOAT_PLANAR,.samples_per_sec=48000,
+              .timestamp=now+phase_frames*1000000000ull/48000};
+            expected=samples;expected_count=n;passed=false;obs_source_output_audio(src,&audio);
+            if(!passed)++differences;
+            nframes+=n;
+            phase_frames+=n;
+            os_sleepto_ns(now+phase_frames*1000000000ull/48000);
+        }
+#ifdef OBS_LAN_FIXTURE_STAGED_FEED
+        char done[4096];
+        int length = snprintf(done, sizeof(done), "%s/fed-%u", argv[4], phase);
+        if (length < 0 || (size_t)length >= sizeof(done)) return 18;
+        FILE *f = fopen(done, "wb");
+        if (!f) return 18;
+        fclose(f);
+#endif
     }
+    bool acknowledged = true;
+#ifdef OBS_LAN_FIXTURE_STAGED_FEED
+    /* Closing libOBS closes the companion owner pipe. Keep it open after the
+     * final PCM until the test listener validates the translated WAV, rather
+     * than assuming the first Argos load fits inside the trailing silence. */
+    const uint64_t ack_deadline = os_gettime_ns() + 30000000000ull;
+    while (!fixture_marker(argv[4], "packet-2") && os_gettime_ns() < ack_deadline)
+        os_sleep_ms(25);
+    acknowledged = fixture_marker(argv[4], "packet-2");
+    if (!acknowledged)
+        fputs("Final speech packet was not acknowledged before the fixture timeout\n", stderr);
+#endif
     fclose(in);
     obs_source_remove_audio_capture_callback(src,verify,NULL);
     obs_source_filter_remove(src,filter);obs_source_release(filter);obs_source_release(src);obs_shutdown();
     printf("OBS original verified: %llu frame(s), %u mismatched block(s)\n",(unsigned long long)nframes,differences);
-    return nframes && !differences?0:10;
+    return !acknowledged ? 22 : nframes && !differences ? 0 : 10;
 }

@@ -11,16 +11,19 @@ import sys
 import wave
 from pathlib import Path
 
-import imageio_ffmpeg
 import numpy as np
 from piper_tts import PiperVoice
 from pywhispercpp.model import Model
 
-from worker import read_exact, settings
+from worker import read_exact
+from settings_contract import model_selection, settings
 from mac_assets import FILES, fetch_one
 from mac_model_state import Coordinator, publish_to
 from mac_translation import translate
-from speech_gate import speech_fraction, has_speech, boilerplate
+from native_argos import ready_for_worker
+from argos_overlay import activate
+from wav_packet import PcmWavLimitError, wav_packet
+from speech_gate import analyze, confidence_from_segments, reject_text
 
 MODELS = ("base", "small", "small-q5_1", "medium-q5_0", "large-v3-q5_0")
 
@@ -39,20 +42,15 @@ def main():
     parser.add_argument("--default-model", choices=MODELS, default="base")
     args = parser.parse_args()
     path = os.environ.get("OBS_LAN_PILOT_SETTINGS")
+    argos_assets = os.environ.get("OBS_LAN_MAC_ARGOS")
+    argos_marker = os.environ.get("OBS_LAN_MAC_ARGOS_READY")
     def config():
-        c = settings(path, "", models=MODELS)
-        if not path or not Path(path).exists():
-            c["model"] = args.default_model
-        return c
+        return settings(path, "", models=MODELS, default_model=args.default_model,
+                        allow_argos=ready_for_worker(argos_assets, argos_marker))
+
     def selection():
-        try:
-            stored = json.loads(Path(path).read_text(encoding="utf-8-sig")) if path else {}
-            name = stored.get("whisper_model", args.default_model)
-            retry = stored.get("model_retry", 0)
-            return (name if name in MODELS else args.default_model,
-                    retry if type(retry) is int and retry >= 0 else 0)
-        except (OSError, ValueError, AttributeError):
-            return args.default_model, 0
+        return model_selection(path, MODELS, args.default_model)
+
     def load(weights):
         return Model(str(weights), n_threads=min(6, os.cpu_count() or 4),
                      print_progress=False, print_realtime=False,
@@ -64,17 +62,21 @@ def main():
     coordinator = Coordinator(selection, fetch, load,
                               publish_to(os.environ.get("OBS_LAN_PILOT_MODEL_STATE")))
     voice = PiperVoice.load(args.voice)
-    argos_assets = os.environ.get("OBS_LAN_MAC_ARGOS")
     argos = None
     def run_argos(original):
         nonlocal argos
         if argos is None:
             if not argos_assets:
                 raise RuntimeError("Argos model is not installed")
+            activate(argos_marker)
             from mac_argos import ArgosTextTranslator
             argos = ArgosTextTranslator(argos_assets)
         return argos(original)
-    ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+    wav_output = os.environ.get("OBS_LAN_MAC_PCM_WAV") == "1"
+    ffmpeg = None
+    if not wav_output:
+        import imageio_ffmpeg
+        ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
     stop = threading.Event()
     threading.Thread(target=coordinator.run, args=(stop,), daemon=True,
                      name="whisper-models").start()
@@ -89,17 +91,16 @@ def main():
         try:
             c = config()
             pcm_bytes = pcm(data)
-            frames, fraction = speech_fraction(pcm_bytes)
-            if not has_speech(frames, fraction):
+            speech = analyze(pcm_bytes)
+            if not speech.admitted:
                 print("{}", flush=True)
                 continue
             audio = np.frombuffer(pcm_bytes, dtype="<i2").astype(np.float32) / 32768
             common = dict(language=c["source"], initial_prompt=c["hint"],
-                          no_context=True, no_timestamps=True, suppress_nst=True)
+                          no_context=True, no_timestamps=True, suppress_nst=True, temperature_inc=0.)
             def decode(translate):
                 segments = coordinator.model.transcribe(audio, translate=translate, extract_probability=True, **common)
-                probability = max((s.probability for s in segments if np.isfinite(s.probability)), default=0.)
-                return " ".join(seg.text for seg in segments).strip(), probability
+                return " ".join(seg.text for seg in segments).strip(), confidence_from_segments(segments)
             engine = c.get("translation_engine", "whisper")
             if engine == "whisper":
                 argos = None  # Release Argos weights when returning to Whisper.
@@ -111,7 +112,7 @@ def main():
                     print("{}", flush=True)
                     continue
                 pair = translate(engine, c["source"], decode, run_argos,
-                                 lambda text, confidence: boilerplate(text, fraction, confidence))
+                                 lambda text, confidence: reject_text(text, speech, confidence))
             finally:
                 coordinator.lock.release()
             if not pair:
@@ -121,13 +122,21 @@ def main():
             output = io.BytesIO()
             with wave.open(output, "wb") as dst:
                 voice.synthesize_wav(translated, dst)
-            mp3 = subprocess.run([ffmpeg, "-nostdin", "-v", "error", "-i", "pipe:0",
-                                  "-c:a", "libmp3lame", "-b:a", "64k", "-f", "mp3", "pipe:1"],
-                                 input=output.getvalue(), capture_output=True, check=True, timeout=10).stdout
-            if not mp3:
-                raise ValueError("empty synthesized audio")
+            raw_audio = output.getvalue()
+            if wav_output:
+                clip = wav_packet(raw_audio)
+            else:
+                mp3 = subprocess.run([ffmpeg, "-nostdin", "-v", "error", "-i", "pipe:0",
+                                      "-c:a", "libmp3lame", "-b:a", "64k", "-f", "mp3", "pipe:1"],
+                                     input=raw_audio, capture_output=True, check=True, timeout=10).stdout
+                if not mp3:
+                    raise ValueError("empty synthesized audio")
+                clip = {"mp3": base64.b64encode(mp3).decode("ascii")}
             print(json.dumps(dict(es=original, en=translated, source_lang=c["source"] if c["source"] != "auto" else "und",
-                                  target_lang="en", translation_engine=engine, mp3=base64.b64encode(mp3).decode("ascii"))), flush=True)
+                                  target_lang="en", translation_engine=engine, **clip)), flush=True)
+        except PcmWavLimitError as exc:
+            print(f"mac speech worker: skipped entire translated phrase: {exc}", file=sys.stderr, flush=True)
+            print(json.dumps({"error": type(exc).__name__}), flush=True)
         except Exception as exc:
             print(f"mac speech worker: {type(exc).__name__}", file=sys.stderr, flush=True)
             print(json.dumps({"error": type(exc).__name__}), flush=True)
