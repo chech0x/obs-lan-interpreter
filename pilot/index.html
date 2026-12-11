@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#10122b">
+<title>Radio demo · OBS LAN Interpreter</title>
+<style>
+:root{color-scheme:dark;--bg:#10122b;--card:#1b1e3c;--line:#41476e;--text:#faf8ff;--muted:#c6c6e6;--accent:#bbb2ff;--blue:#6ecefa;font:100%/1.5 system-ui,sans-serif}
+*{box-sizing:border-box}body{margin:0;color:var(--text);background:radial-gradient(ellipse at 8% 10%,#392268 0,transparent 55%),radial-gradient(ellipse at 100% 85%,#173557 0,transparent 60%),var(--bg);min-height:100vh;min-height:100svh}
+main{width:min(100% - 2rem,33rem);margin:auto;padding:clamp(2rem,7vw,4.5rem) 0 3rem}.eyebrow{display:flex;justify-content:space-between;align-items:center;gap:.75rem;font-weight:650;font-size:.875rem;letter-spacing:.025em;color:var(--muted)}
+.chip{padding:.25rem .65rem;border:1px solid var(--line);border-radius:2rem;white-space:nowrap;font-size:.875rem}.symbol{color:var(--blue);margin-right:.25rem}
+h1{margin:1.2rem 0 .3rem;font-size:clamp(2.4rem,9vw,4rem);line-height:1.05;letter-spacing:-.055em}p{margin:.35rem 0 1rem;color:var(--muted)}.radio{margin-top:1.5rem;border:1px solid var(--line);border-radius:1.55rem;padding:clamp(1rem,5vw,1.6rem);background:linear-gradient(135deg,#2c2350,#181d38);box-shadow:0 22px 60px #05071966}
+.state{min-height:1.75rem;color:#e7dcff;display:flex;gap:.5rem;align-items:center;font-size:.94rem}.dot{width:.65rem;height:.65rem;background:#a5adc6;border-radius:100%;flex:none}.active .dot{background:#79f0b9}.loading .dot{background:#ffda82}
+.wave{height:4.4rem;display:flex;align-items:center;justify-content:center;overflow:hidden;gap:.26rem;margin:.3rem 0 .4rem}.wave i{width:.28rem;height:var(--h);max-height:3.65rem;background:linear-gradient(var(--blue),#a288fa);opacity:.58;border-radius:.8rem;transform:scaleY(.55);flex:none}.active .wave i{animation:pulse 1.05s ease-in-out infinite alternate;animation-delay:var(--delay);opacity:.96}@keyframes pulse{50%{transform:scaleY(.8)}100%{transform:scaleY(1.2)}}
+.actions{display:flex;gap:.65rem;align-items:center;margin:.1rem 0 .9rem}.actions button{border:0;border-radius:.9rem;padding:.8rem 1rem;min-height:3rem;font:inherit;font-weight:740;cursor:pointer}.primary{background:linear-gradient(110deg,#c5b7ff,#8ad8ff);color:#111331;flex:1}.secondary{color:var(--text);background:#303458}.secondary:disabled{opacity:.5;cursor:default}button:focus-visible{outline:3px solid #fff;outline-offset:3px}.time{display:flex;justify-content:space-between;gap:.6rem;font-size:.875rem;color:var(--muted);font-variant-numeric:tabular-nums}
+progress{appearance:none;width:100%;height:.44rem;border:0;display:block;border-radius:2rem;margin:.4rem 0 .9rem;overflow:hidden;background:#35395c}progress::-webkit-progress-bar{background:#35395c}progress::-webkit-progress-value{background:linear-gradient(90deg,#bca7ff,#6aceff)}progress::-moz-progress-bar{background:#bca7ff}
+.caption{min-height:8.6rem;background:#121832;border:1px solid #3c4266;border-radius:1rem;padding:.8rem 1rem}.caption strong{display:block;color:var(--blue);font-size:.875rem;margin:.1rem 0 .4rem}.caption p{margin:0;color:var(--text);font-weight:650;font-size:1.18rem;line-height:1.35}.caption small{display:block;margin-top:.4rem;color:var(--muted);font-size:.875rem}.foot{margin-top:1rem;font-size:.875rem}.foot strong{color:var(--text)}.active .chip{border-color:#72e0b1}.sr{position:absolute;left:-10000px}@media(prefers-reduced-motion:reduce){.active .wave i{animation:none;transform:none}}
+</style>
+</head>
+<body><main>
+<div class="eyebrow"><span><span class="symbol" aria-hidden="true">◉</span> OBS LAN Interpreter</span><span class="chip">Modo demo</span></div>
+<h1>Escucha en inglés</h1>
+<p>Así se vería la radio de interpretación en tu celular.</p>
+<section id="radio" class="radio" aria-label="Reproductor de radio simulada">
+<div class="state" role="status"><span class="dot" aria-hidden="true"></span><span id="state">Listo para escuchar</span></div>
+<div class="wave" id="wave" aria-hidden="true"></div>
+<div class="actions"><button id="play" class="primary" type="button">Escuchar demo</button><button id="stop" class="secondary" type="button" disabled>Detener</button></div>
+<div class="time"><span>Piloto local · audio de OBS</span><span id="chunks">0 paquetes</span></div>
+<div class="caption"><strong>Traducción · English</strong><p id="en" lang="en">Press play to hear the demo.</p><small id="es">La voz original en español no se emite por la radio.</small></div>
+
+</section>
+<p class="foot"><strong>Piloto local.</strong> Los fragmentos llegan del filtro de prueba. No hay duración total.</p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const $state=$('state'), radio=$('radio'), play=$('play'), stop=$('stop');
+const lengths=[17,25,34,20,45,50,31,39,23,40,58,40,51,34,57,29,44,56,25,44,36,24,35,48,29,24,34,17,27,12,18];
+for(const [i,h] of lengths.entries()){const bar=document.createElement('i');bar.style.setProperty('--h',h+'px');bar.style.setProperty('--delay',-((i*89)%910)+'ms');$('wave').append(bar);}
+let feed=null,ctx=null,current=null,session=0,received=0,lastSeq=0,captionTimer=0;
+function state(label,mode=''){$state.textContent=label;radio.classList.toggle('active',mode==='active');radio.classList.toggle('loading',mode==='loading');}
+function closeStream(mode){
+  ++session;feed?.close();feed=null;clearTimeout(captionTimer);
+  if(current){try{current.stop();}catch(_){}current=null;}
+  if(ctx){ctx.close().catch(()=>{});ctx=null;}
+  play.textContent=mode==='pause'?'Continuar':'Escuchar demo';stop.disabled=mode!=='pause';
+  state(mode==='pause'?'En pausa':'Demo detenida');
+  if(mode!=='pause'){received=0;$('chunks').textContent='0 paquetes';$('en').textContent='Press play to hear the demo.';$('es').textContent='Escucharás desde el punto actual de la emisión.';}
+}
+play.addEventListener('click',async ()=>{
+  if(feed||ctx){closeStream('pause');return;}
+  const Context=window.AudioContext||window.webkitAudioContext;
+  if(!Context||!window.EventSource){state('Este navegador no admite la demo.');return;}
+  const run=++session;
+  let audio;
+  try{
+    audio=ctx=new Context();
+    const kick=audio.createBufferSource();kick.buffer=audio.createBuffer(1,1,audio.sampleRate);kick.connect(audio.destination);kick.start();
+    await audio.resume();
+  }catch(_){if(session===run){closeStream('stop');state('No se pudo habilitar el audio. Intenta otra vez.');}return;}
+  if(session!==run)return;
+  play.textContent='Pausar';stop.disabled=false;state('Conectando…','loading');
+  feed=new EventSource('./stream'+location.search);
+  feed.onopen=()=>{if(session===run)state('En vivo · esperando paquete','loading');};
+  feed.onerror=()=>{if(session===run)state('Reconectando a la radio…','loading');};
+  feed.addEventListener('audio',async e=>{
+    if(session!==run)return;
+    try{
+      const p=JSON.parse(e.data); p.seq=Number(e.lastEventId);
+      if(!Number.isSafeInteger(p.seq)||p.seq<=lastSeq||typeof p.mp3!=='string')return;
+      lastSeq=p.seq;
+      const bytes=Uint8Array.from(atob(p.mp3),c=>c.charCodeAt(0));
+      const clip=await audio.decodeAudioData(bytes.buffer);
+      if(session!==run||p.seq!==lastSeq)return;
+      if(current){try{current.stop();}catch(_){}}
+      const source=audio.createBufferSource();current=source;
+      source.buffer=clip;source.connect(audio.destination);
+      const at=audio.currentTime+.06;
+      source.start(at);
+      received++;$('chunks').textContent=received+(received===1?' paquete':' paquetes');
+      clearTimeout(captionTimer);
+      captionTimer=setTimeout(()=>{if(session===run){$('en').textContent=p.en;$('es').textContent='Original · '+p.es;}},60);
+      state('En vivo · reproduciendo paquete','active');
+      source.onended=()=>{if(session===run&&current===source){current=null;state('En vivo · esperando paquete','loading');}};
+    }catch(_){if(session===run)state('Paquete no reproducible · esperando el siguiente','loading');}
+  });
+});
+stop.addEventListener('click',()=>closeStream('stop'));
+</script>
+</body></html>

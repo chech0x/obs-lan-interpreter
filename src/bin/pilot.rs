@@ -1,0 +1,108 @@
+use obs_lan_interpreter_core::pilot::{PhraseInput,wav_16k};
+use std::{env,io::{self,BufRead,BufReader,Read,Write},net::{SocketAddr,TcpListener,TcpStream},process::{Command,Stdio},sync::{Arc,Mutex,mpsc},thread,time::{Duration,Instant,SystemTime,UNIX_EPOCH}};
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+const PAGE: &str=include_str!("../../pilot/index.html");
+struct Last{seq:u64,data:String}
+type Broadcast=Arc<Mutex<Last>>;
+
+fn end_audio(blocks:&mpsc::SyncSender<Vec<i16>>,phrases:Vec<Vec<i16>>) {
+    for phrase in phrases {
+        if blocks.try_send(phrase).is_err(){eprintln!("pilot: dropped backlog");}
+    }
+}
+fn read_audio(mut stream:TcpStream,blocks:&mpsc::SyncSender<Vec<i16>>)->io::Result<()> {
+    stream.set_read_timeout(Some(Duration::from_secs(8)))?;
+    let mut input=PhraseInput::new(600,7_000,90);
+    loop{
+        let mut raw=[0u8;960*4];
+        if let Err(e)=stream.read_exact(&mut raw){
+            end_audio(blocks,input.finish());
+            if matches!(e.kind(),io::ErrorKind::UnexpectedEof|io::ErrorKind::TimedOut|io::ErrorKind::WouldBlock){return Ok(());}
+            return Err(e)
+        }
+        let mut samples=[0.;960];
+        for (a,b) in samples.iter_mut().zip(raw.chunks_exact(4)) { *a=f32::from_le_bytes(b.try_into().unwrap()); }
+        end_audio(blocks,input.push(&samples));
+    }
+}
+fn worker(rx:mpsc::Receiver<Vec<i16>>,pubsub:Broadcast,commands:Vec<String>)->io::Result<()>{
+    let mut command=Command::new(&commands[0]);
+    #[cfg(windows)]
+    command.creation_flags(0x08000000); // CREATE_NO_WINDOW for the private pilot adapter.
+    let mut child=command.args(&commands[1..]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
+    let result=(||{
+        let mut to=child.stdin.take().unwrap();
+        let mut from=BufReader::new(child.stdout.take().unwrap());
+        let mut ready=String::new();from.read_line(&mut ready)?;
+        if ready.trim()!="READY" {return Err(io::Error::other("local worker unavailable"))}
+        eprintln!("pilot: Whisper/Piper ready");
+        for phrase in rx{
+            let started=Instant::now();
+            let wav=wav_16k(&phrase);
+            to.write_all(&(wav.len() as u32).to_le_bytes())?;
+            to.write_all(&wav)?;to.flush()?;
+            let mut data=String::new();
+            if from.read_line(&mut data)?==0{return Err(io::Error::other("local worker disconnected"))}
+            if !data.contains("\"mp3\":"){continue}
+            let mut last=pubsub.lock().unwrap();last.seq+=1;last.data=data.trim().to_string();
+            eprintln!("pilot: published segment {}, worker {:.2}s", last.seq,started.elapsed().as_secs_f64());
+        }
+        Ok::<(),io::Error>(())
+    })();
+    let _=child.kill();let _=child.wait();result
+}
+fn handle(mut c:TcpStream,state:Broadcast,key:Option<Arc<str>>)->io::Result<()>{
+    c.set_read_timeout(Some(Duration::from_secs(4)))?;c.set_write_timeout(Some(Duration::from_secs(4)))?;
+    let mut reader=BufReader::new(c.try_clone()?).take(8192);
+    let mut line=String::new();reader.read_line(&mut line)?;
+    let Some(path)=line.strip_prefix("GET ").and_then(|x|x.split_whitespace().next()) else {return Ok(())};
+    let (path,qs)=path.split_once('?').unwrap_or((path,""));
+    let valid=key.as_ref().is_none_or(|k| qs.strip_prefix("key=")==Some(k.as_ref()));
+    if !valid {return c.write_all(b"HTTP/1.0 403 Forbidden\r\nContent-Length: 0\r\n\r\n");}
+    if path=="/" {
+        write!(c,"HTTP/1.0 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nReferrer-Policy: no-referrer\r\nCache-Control: no-store\r\nContent-Length: {}\r\n\r\n{}", PAGE.len(),PAGE)?;
+        return Ok(())
+    }
+    if path!="/stream" {return c.write_all(b"HTTP/1.0 404 Not Found\r\nContent-Length: 0\r\n\r\n");}
+    // Read through the headers before beginning the long response.
+    loop{let mut h=String::new();if reader.read_line(&mut h)?==0||h=="\r\n"{break;}}
+    let mut cursor=state.lock().unwrap().seq;
+    c.write_all(b"HTTP/1.0 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\nretry: 1000\n: connected\n\n")?;
+    let mut beat=Instant::now();
+    loop{
+        let next={let last=state.lock().unwrap();if last.seq>cursor{Some((last.seq,last.data.clone()))}else{None}};
+        if let Some((seq,data))=next {
+            write!(c,"id: {seq}\nevent: audio\ndata: {data}\n\n")?;
+            cursor=seq;beat=Instant::now();
+        }else if beat.elapsed()>Duration::from_secs(3){c.write_all(b": waiting\n\n")?;beat=Instant::now();}
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+fn main()->io::Result<()>{
+    let args:Vec<String>=env::args().skip(1).collect();
+    if args.len()<2{return Err(io::Error::other("usage: pilot HTTP_ADDR WORKER [ARGS...]"))}
+    let addr:SocketAddr=args[0].parse().map_err(io::Error::other)?;
+    let key=env::var("OBS_LAN_PILOT_KEY").ok().map(Arc::<str>::from);
+    if !addr.ip().is_loopback()&&!key.as_ref().is_some_and(|s|s.len()==32&&s.bytes().all(|b|b.is_ascii_hexdigit())) {
+        return Err(io::Error::other("LAN pilot requires OBS_LAN_PILOT_KEY with 32 random hexadecimal characters"));
+    }
+    let ingress=TcpListener::bind("127.0.0.1:8766")?;
+    let http=TcpListener::bind(addr)?;
+    let seq=SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+    let state=Arc::new(Mutex::new(Last{seq,data:String::new()}));
+    let (tx,rx)=mpsc::sync_channel(2);
+    let render=state.clone();let command=args[1..].to_vec();
+    thread::spawn(move||{if let Err(e)=worker(rx,render,command){eprintln!("pilot worker: {e}");std::process::exit(2);}});
+    thread::spawn(move||{for stream in ingress.incoming().flatten(){if let Err(e)=read_audio(stream,&tx){eprintln!("pilot input: {e}");}}});
+    eprintln!("pilot: local ingress 127.0.0.1:8766, listeners {addr}");
+    let permits=Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    use std::sync::atomic::Ordering::Relaxed;
+    for c in http.incoming().flatten(){
+        if permits.fetch_add(1,Relaxed)>=12{permits.fetch_sub(1,Relaxed);continue;}
+        let (s,k,n)=(state.clone(),key.clone(),permits.clone());
+        thread::spawn(move||{let _=handle(c,s,k);n.fetch_sub(1,Relaxed);});
+    }
+    Ok(())
+}

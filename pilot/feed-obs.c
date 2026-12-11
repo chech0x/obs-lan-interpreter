@@ -1,0 +1,43 @@
+#include <obs.h>
+#include <util/platform.h>
+#include <stdio.h>
+#include <string.h>
+static const float *expected;
+static size_t expected_count;
+static bool passed;
+static const char *name(void *x){(void)x;return "Pilot prerecorded source";}
+static void *create(obs_data_t *d,obs_source_t *s){(void)d;return s;}
+static void destroy(void *x){(void)x;}
+static struct obs_source_info source_info={.id="pilot_fixture",.type=OBS_SOURCE_TYPE_INPUT,.output_flags=OBS_SOURCE_AUDIO,.get_name=name,.create=create,.destroy=destroy};
+static void verify(void *unused,obs_source_t *source,const struct audio_data *a,bool muted){
+    (void)unused;(void)source;
+    passed=!muted&&a->data[0]&&a->frames==expected_count&&!memcmp(a->data[0],expected,a->frames*sizeof(float));
+}
+int main(int argc,char **argv){
+    if(argc!=2)return 1;
+    FILE *in=NULL;if(fopen_s(&in,argv[1],"rb")||!in)return 1;
+    struct obs_audio_info ai={48000,SPEAKERS_MONO};
+    if(!obs_startup("en-US",NULL,NULL)||!obs_reset_audio(&ai))return 2;
+    obs_module_t *m=NULL;if(obs_open_module(&m,"./lan-capture.dll",".")||!obs_init_module(m))return 3;
+    obs_register_source(&source_info);
+    obs_source_t *src=obs_source_create("pilot_fixture","Fixture",NULL,NULL);
+    obs_source_t *filter=obs_source_create("lan_interpreter_capture","Capture",NULL,NULL);
+    if(!src||!filter)return 4;
+    obs_source_filter_add(src,filter);obs_source_add_audio_capture_callback(src,verify,NULL);
+    uint64_t now=os_gettime_ns(),nframes=0;
+    unsigned differences=0;
+    float samples[480];size_t n;
+    while((n=fread(samples,sizeof(float),480,in))>0){
+        struct obs_source_audio audio={.data={(const uint8_t *)samples},.frames=(uint32_t)n,
+          .speakers=SPEAKERS_MONO,.format=AUDIO_FORMAT_FLOAT_PLANAR,.samples_per_sec=48000,
+          .timestamp=now+nframes*1000000000ull/48000};
+        expected=samples;expected_count=n;passed=false;obs_source_output_audio(src,&audio);
+        if(!passed)++differences;nframes+=n;
+        os_sleepto_ns(now+nframes*1000000000ull/48000);
+    }
+    fclose(in);
+    obs_source_remove_audio_capture_callback(src,verify,NULL);
+    obs_source_filter_remove(src,filter);obs_source_release(filter);obs_source_release(src);obs_shutdown();
+    printf("OBS original verified: %llu frame(s), %u mismatched block(s)\n",(unsigned long long)nframes,differences);
+    return nframes && !differences?0:10;
+}
