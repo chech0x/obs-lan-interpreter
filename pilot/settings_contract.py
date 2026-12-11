@@ -16,7 +16,7 @@ def _read(path):
     return {}
 
 
-def settings(path, default_hint, spanish=False, models=DEFAULT_MODELS, *, default_model="small"):
+def settings(path, default_hint, spanish=False, models=DEFAULT_MODELS, *, default_model="small", allow_argos=None):
     values = dict(source_language="es", target_language="en", whisper_model=default_model,
                   keywords=default_hint, translation_engine="whisper")
     stored = _read(path)
@@ -35,6 +35,8 @@ def settings(path, default_hint, spanish=False, models=DEFAULT_MODELS, *, defaul
     config = dict(source=source, target=target, model=model, hint=hint[:500])
     engine = values["translation_engine"]
     if engine == "argos":
+        if allow_argos is False or (allow_argos is True and (source, target) != ("es", "en")):
+            return config  # Keep translating with Whisper without waiting for Argos.
         if (source, target) != ("es", "en"):
             raise ValueError("Argos requires explicit Spanish to English")
         config["translation_engine"] = engine

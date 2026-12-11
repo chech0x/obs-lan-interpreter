@@ -88,7 +88,7 @@ if [[ -n "$native_payload" ]]; then
     # Build input must be a vetted relocatable runtime, not a venv pointing at a system Python.
     ditto "$native_payload" "$native"
     mkdir -p "$native/scripts"
-    cp pilot/{worker_macos.py,worker.py,settings_contract.py,speech_gate.py,mac_assets.py,mac_translation.py,mac_argos.py,argos_assets.py,mac_model_state.py,supervise_macos.py,native_voice.py,MACOS-NOTICES.md} "$native/scripts/"
+    cp pilot/{worker_macos.py,worker.py,settings_contract.py,speech_gate.py,mac_assets.py,mac_translation.py,mac_argos.py,argos_assets.py,mac_model_state.py,supervise_macos.py,native_voice.py,native_argos.py,MACOS-NOTICES.md} "$native/scripts/"
     [[ -x "$native/python/bin/python3.12" && -x "$native/pilot" ]]
     lipo "$native/python/bin/python3.12" -verify_arch arm64
     lipo "$native/pilot" -verify_arch arm64

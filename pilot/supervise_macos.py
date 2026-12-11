@@ -1,7 +1,6 @@
 """Native OBS companion: no shell, no runtime package installation, owner EOF stops."""
 import argparse
 import contextlib
-import importlib.util
 import ipaddress
 import json
 import os
@@ -40,7 +39,7 @@ def urls(ip, host, port, key):
 
 def configuration(private, key, argos):
     env = dict(os.environ)
-    for name in ("PYTHONHOME", "PYTHONPATH", "OBS_LAN_MAC_ARGOS"):
+    for name in ("PYTHONHOME", "PYTHONPATH", "OBS_LAN_MAC_ARGOS", "OBS_LAN_MAC_ARGOS_READY"):
         env.pop(name, None)
     env.update(
         OBS_LAN_PILOT="1",
@@ -56,10 +55,10 @@ def configuration(private, key, argos):
     return env
 
 
-def status(directory, state):
-    temporary = directory / "radio.new"
+def status(directory, state, name="radio"):
+    temporary = directory / (name + ".new")
     temporary.write_text(json.dumps({"state": state}), encoding="utf-8")
-    temporary.replace(directory / "radio.json")
+    temporary.replace(directory / (name + ".json"))
 
 
 @dataclass(frozen=True)
@@ -72,9 +71,11 @@ class ProbePolicy:
 
 
 def run(directory, host, ip, key, argos, pilot, python, worker, models, voice,
-        owner_gone, launch, check, stop, write_qr, show_qr, delay, *, policy=ProbePolicy()):
+        owner_gone, launch, check, stop, write_qr, show_qr, delay, *, policy=ProbePolicy(), argos_dynamic=False):
     links = urls(ip, host, PORT, key)
     env = configuration(directory, key, argos)
+    if argos_dynamic and argos is not None:
+        env["OBS_LAN_MAC_ARGOS_READY"] = str(directory / "argos-ready")
     args = [pilot, f"{ip}:{links.port}", python, worker,
             "--models", models, "--voice", voice]
     radio = bonjour = None
@@ -170,7 +171,7 @@ def local_transport_check(url, token):
 
 def live(args):
     import fcntl
-    from argos_assets import ready
+    from native_argos import import_engine, maintain, supported
     from native_voice import provision_voice
     import qrcode
     root = args.runtime.resolve()
@@ -239,20 +240,41 @@ def live(args):
         if voice is None or stop.is_set():
             return
         models.mkdir(exist_ok=True, mode=0o700)
-        argos = next((p for p in (models / "argos-es-en-1.9", root / "argos")
-                      if ready(p)), None)
-        if argos and all(importlib.util.find_spec(n)
-                         for n in ("ctranslate2", "sacremoses", "subword_nmt")):
-            (work / "argos-ready").touch()
-        else:
-            argos = None
+        argos = state / "argos-v1" / "argos-es-en-1.9" if supported() else None
+        monitor = None
+        if argos is not None:
+            def argos_status(directory, value):
+                status(directory, value, "argos")
+            def prepare_optional():
+                try:
+                    import_engine()
+                except (ImportError, OSError):
+                    argos_status(work, "unsupported")
+                    return
+                try:
+                    maintain(work, argos, stop.is_set,
+                             lambda stage: launch([sys.executable, "-E", "-s", "-B",
+                                                    Path(__file__).with_name("native_argos.py"),
+                                                    argos, stage], {}, "argos.log"),
+                             stop_child, stop.wait, argos_status)
+                except OSError:
+                    argos_status(work, "failed")
+            monitor = threading.Thread(target=prepare_optional, daemon=True, name="optional-argos")
+            monitor.start()
         def open_image(path):
             subprocess.run(["/usr/bin/open", str(path)], timeout=3, check=False,
                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        run(work, host, ip, key, argos, root / "pilot", Path(sys.executable),
-            Path(__file__).with_name("worker_macos.py"), models,
-            voice, stop.is_set, launch, local_transport_check,
-            stop_child, lambda url, path: qrcode.make(url).save(path), open_image, stop.wait)
+        try:
+            run(work, host, ip, key, argos, root / "pilot", Path(sys.executable),
+                Path(__file__).with_name("worker_macos.py"), models,
+                voice, stop.is_set, launch, local_transport_check,
+                stop_child, lambda url, path: qrcode.make(url).save(path), open_image, stop.wait,
+                argos_dynamic=True)
+        finally:
+            stop.set()
+            if monitor is not None:
+                monitor.join(timeout=4.5)
+            (work / "argos-ready").unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

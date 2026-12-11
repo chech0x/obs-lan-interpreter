@@ -37,7 +37,7 @@ def verify(expanded, version):
     assert metadata["CFBundlePackageType"] == "BNDL"
     runtime = plugin / "Contents/Resources/native-runtime"
     for relative in ("python/bin/python3.12", "pilot", "scripts/native_voice.py",
-                     "scripts/supervise_macos.py", "scripts/worker_macos.py"):
+                     "scripts/supervise_macos.py", "scripts/worker_macos.py", "scripts/native_argos.py"):
         assert (runtime / relative).is_file(), f"Missing relocatable payload: {relative}"
     for addition in ("models", "voice", "argos"):
         assert not (runtime / addition).exists(), "Model data must stay outside the package"

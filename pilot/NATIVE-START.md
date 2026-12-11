@@ -138,3 +138,21 @@ the Retry control. Closing OBS cancels the attempt, removes partial staging,
 and prevents activation or retry. The separately fetched model is not added to
 the installer. Voice downloading does not decide whether Whisper needs its own
 first-use model download.
+
+
+### Optional Argos ES to EN
+
+Whisper remains the default and keeps running during Argos preparation.
+When the test runtime has the pinned CTranslate2, Sacremoses and subword-nmt
+dependencies, choose "Preparar Argos ES a EN" in the filter's settings to fetch
+the pinned 285 MB archive. The companion checks the archive and the extracted
+files before committing them to the private cache. A missing dependency or a
+failed download is not reported as ready. A failed or timed-out preparation
+can be explicitly retried, and closing OBS stops the owned download.
+
+Select Argos after the filter shows it is ready, with source Spanish and
+destination English. There is no restart of OBS or its network listener;
+the same process loads Argos only when selected. A validated previous cache
+does not download again. The package does not contain Argos model weights.
+An ARM64 test runtime built without the optional wheels will not offer
+preparation, and this is not a statement about redistribution rights.

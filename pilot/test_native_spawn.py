@@ -37,6 +37,7 @@ p.add_argument('--run', type=Path, required=True)
 p.add_argument('--runtime', required=True)
 args=p.parse_args()
 (args.run/'radio.json').write_text('{"state":"voice-error"}')
+(args.run/'argos.json').write_text('{"state":"available"}')
 (args.run/'fixture-ready').touch()
 assert os.read(0, 256) == b''
 (args.run/'fixture-eof').touch()
@@ -52,6 +53,7 @@ int main(int argc, char **argv) {
     else {
         getchar();
         if (!lan_native_voice_error() || !lan_native_retry_voice() || lan_native_retry_voice()) return 10;
+        if (!lan_native_argos_can_prepare() || !lan_native_argos_prepare() || lan_native_argos_prepare()) return 11;
         lan_native_stop();
     }
     return 0;
@@ -82,6 +84,7 @@ int main(int argc, char **argv) {
             if not crash:
                 self.assertEqual(p.returncode, 0)
                 self.assertTrue((run / "retry-voice").is_file())
+                self.assertTrue((run / "prepare-argos").is_file())
             deadline = time.monotonic() + 3
             while time.monotonic() < deadline and not (run / "fixture-eof").exists():
                 time.sleep(.02)

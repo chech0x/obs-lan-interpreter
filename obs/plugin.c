@@ -36,6 +36,7 @@ struct capture_state {
 #if defined(OBS_LAN_BUNDLED_COMPANION)
     const char *native_status;
     bool native_argos;
+    const char *native_argos_status;
 #endif
 #endif
     obs_source_t *source;
@@ -75,6 +76,12 @@ static bool native_qr_button(obs_properties_t *props, obs_property_t *button, vo
 static bool native_voice_retry_button(obs_properties_t *props, obs_property_t *button, void *opaque) {
     (void)props; (void)button; (void)opaque;
     lan_native_retry_voice();
+    return false;
+}
+
+static bool native_argos_prepare_button(obs_properties_t *props, obs_property_t *button, void *opaque) {
+    (void)props; (void)button; (void)opaque;
+    lan_native_argos_prepare();
     return false;
 }
 
@@ -412,6 +419,12 @@ static obs_properties_t *capture_properties(void *opaque) {
         obs_property_t *voice_retry = obs_properties_add_button(
             p, "retry_voice", "Reintentar preparar la voz inglesa", native_voice_retry_button);
         obs_property_set_visible(voice_retry, lan_native_voice_error());
+        const char *argos_status = lan_native_argos_status();
+        if (*argos_status)
+            obs_properties_add_text(p, "native_argos_info", argos_status, OBS_TEXT_INFO);
+        obs_property_t *prepare_argos = obs_properties_add_button(
+            p, "prepare_argos", "Preparar Argos ES a EN", native_argos_prepare_button);
+        obs_property_set_visible(prepare_argos, lan_native_argos_can_prepare());
         obs_property_t *qr = obs_properties_add_button(p, "radio_qr", "Abrir QR de escucha", native_qr_button);
         obs_property_set_long_description(qr, lan_native_status());
     }
@@ -431,6 +444,9 @@ static void capture_tick(void *opaque, float seconds) {
         const char *native_status = lan_native_status();
         bool argos_ready = lan_native_argos();
         changed |= !q->native_status || strcmp(q->native_status, native_status) || q->native_argos != argos_ready;
+        const char *argos_status = lan_native_argos_status();
+        changed |= !q->native_argos_status || strcmp(q->native_argos_status, argos_status);
+        q->native_argos_status = argos_status;
         q->native_status = native_status;
         q->native_argos = argos_ready;
     }

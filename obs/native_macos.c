@@ -24,7 +24,9 @@ static pid_t child = -1;
 static int writer = -1;
 static char run[PATH_MAX], settings[PATH_MAX], beat[PATH_MAX], model[PATH_MAX];
 static char radio[PATH_MAX], show[PATH_MAX], native_log[PATH_MAX], argos[PATH_MAX];
-static char voice_retry[PATH_MAX];
+static char voice_retry[PATH_MAX], argos_request[PATH_MAX], argos_state[PATH_MAX];
+static const char argos_available[] = "Argos ES a EN: opcional, descarga de 285 MB";
+static const char argos_failed[] = "Argos: no se pudo preparar; Whisper sigue activo";
 static const char voice_error[] = "Radio: no se pudo preparar la voz inglesa";
 static bool attempted;
 static const char *error_status = NULL;
@@ -55,7 +57,9 @@ static bool create_paths(void) {
            join(show, sizeof(show), run, "show-qr") &&
            join(native_log, sizeof(native_log), run, "native.log") &&
            join(argos, sizeof(argos), run, "argos-ready") &&
-           join(voice_retry, sizeof(voice_retry), run, "retry-voice");
+           join(voice_retry, sizeof(voice_retry), run, "retry-voice") &&
+           join(argos_request, sizeof(argos_request), run, "prepare-argos") &&
+           join(argos_state, sizeof(argos_state), run, "argos.json");
 }
 
 bool lan_native_start(const char *runtime) {
@@ -145,6 +149,33 @@ bool lan_native_voice_error(void) {
 bool lan_native_retry_voice(void) {
     if (!voice_retry[0] || !lan_native_voice_error()) return false;
     int fd = open(voice_retry, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0) return false;
+    close(fd);
+    return true;
+}
+
+const char *lan_native_argos_status(void) {
+    FILE *f = argos_state[0] ? fopen(argos_state, "r") : NULL;
+    if (!f) return "";
+    char buf[100] = {0};
+    (void)fgets(buf, sizeof(buf), f);
+    fclose(f);
+    if (strstr(buf, "\"available\"")) return argos_available;
+    if (strstr(buf, "\"failed\"")) return argos_failed;
+    if (strstr(buf, "\"downloading\"")) return "Argos: preparando en segundo plano; Whisper sigue activo";
+    if (strstr(buf, "\"ready\"")) return "Argos: listo. Solo para origen en español y destino en inglés.";
+    if (strstr(buf, "\"unsupported\"")) return "Argos: dependencias opcionales no disponibles";
+    return "";
+}
+
+bool lan_native_argos_can_prepare(void) {
+    const char *state = lan_native_argos_status();
+    return state == argos_available || state == argos_failed;
+}
+
+bool lan_native_argos_prepare(void) {
+    if (!argos_request[0] || !lan_native_argos_can_prepare()) return false;
+    int fd = open(argos_request, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (fd < 0) return false;
     close(fd);
     return true;

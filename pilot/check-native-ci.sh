@@ -74,6 +74,7 @@ print("Relocated private CPython and LJSpeech synthesis OK")
 PY
 "$python" -E -s -B pilot/test_native_start.py
 "$python" -E -s -B pilot/test_native_voice.py
+"$python" -E -s -B pilot/test_native_argos.py
 "$python" -E -s -B pilot/test_apple_watchdog.py
 "$python" -E -s -B pilot/check_apple_watchdog.py "$runtime/pilot"
 "$python" -E -s -B pilot/test_native_spawn.py

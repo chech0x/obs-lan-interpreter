@@ -21,6 +21,7 @@ from settings_contract import model_selection, settings
 from mac_assets import FILES, fetch_one
 from mac_model_state import Coordinator, publish_to
 from mac_translation import translate
+from native_argos import ready_for_worker
 from speech_gate import speech_fraction, has_speech, boilerplate
 
 MODELS = ("base", "small", "small-q5_1", "medium-q5_0", "large-v3-q5_0")
@@ -40,8 +41,11 @@ def main():
     parser.add_argument("--default-model", choices=MODELS, default="base")
     args = parser.parse_args()
     path = os.environ.get("OBS_LAN_PILOT_SETTINGS")
+    argos_assets = os.environ.get("OBS_LAN_MAC_ARGOS")
+    argos_marker = os.environ.get("OBS_LAN_MAC_ARGOS_READY")
     def config():
-        return settings(path, "", models=MODELS, default_model=args.default_model)
+        return settings(path, "", models=MODELS, default_model=args.default_model,
+                        allow_argos=ready_for_worker(argos_assets, argos_marker))
 
     def selection():
         return model_selection(path, MODELS, args.default_model)
@@ -57,7 +61,6 @@ def main():
     coordinator = Coordinator(selection, fetch, load,
                               publish_to(os.environ.get("OBS_LAN_PILOT_MODEL_STATE")))
     voice = PiperVoice.load(args.voice)
-    argos_assets = os.environ.get("OBS_LAN_MAC_ARGOS")
     argos = None
     def run_argos(original):
         nonlocal argos
