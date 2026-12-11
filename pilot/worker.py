@@ -9,6 +9,7 @@ import sys
 import tempfile
 import urllib.request
 from pathlib import Path
+from settings_contract import settings
 import wave
 
 
@@ -71,38 +72,6 @@ def read_exact(stream,n):
             raise EOFError("partial frame")
         data.extend(chunk)
     return bytes(data)
-
-def settings(path, default_hint, spanish=False,
-             models=("tiny", "base", "small", "medium", "large-v3")):
-    values = dict(source_language="es", target_language="en", whisper_model="small", keywords=default_hint,
-                  translation_engine="whisper")
-    if path:
-        try:
-            stored = json.loads(Path(path).read_text(encoding="utf-8-sig"))
-            if isinstance(stored, dict):
-                values.update({k: stored[k] for k in values if isinstance(stored.get(k), str)})
-        except (OSError, ValueError):
-            pass
-    source, target, model = (values[k] for k in ("source_language", "target_language", "whisper_model"))
-    if source not in {"auto", "es", "en", "pt", "fr", "de", "it"}:
-        raise ValueError("unsupported source language")
-    if target not in ({"en", "es"} if spanish else {"en"}):
-        raise ValueError("unsupported destination")
-    if model not in models:
-        raise ValueError("unsupported Whisper model")
-    terms = list(dict.fromkeys(k.strip()[:80] for k in values["keywords"][:2000].split(",") if k.strip()))
-    hint = ", ".join(terms[:24])
-    if hint and not hint.endswith("."):
-        hint += "."
-    values_out = dict(source=source, target=target, model=model, hint=hint[:500])
-    engine = values["translation_engine"]
-    if engine == "argos":
-        if (source, target) != ("es", "en"):
-            raise ValueError("Argos requires explicit Spanish to English")
-        values_out["translation_engine"] = engine
-    elif engine != "whisper":
-        raise ValueError("unsupported translation engine")
-    return values_out
 
 def spanish_translation(text, model):
     # Loopback only, no proxy, no tools, and no cloud fallback.

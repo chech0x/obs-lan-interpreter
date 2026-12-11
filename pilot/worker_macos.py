@@ -16,7 +16,8 @@ import numpy as np
 from piper_tts import PiperVoice
 from pywhispercpp.model import Model
 
-from worker import read_exact, settings
+from worker import read_exact
+from settings_contract import model_selection, settings
 from mac_assets import FILES, fetch_one
 from mac_model_state import Coordinator, publish_to
 from mac_translation import translate
@@ -40,19 +41,11 @@ def main():
     args = parser.parse_args()
     path = os.environ.get("OBS_LAN_PILOT_SETTINGS")
     def config():
-        c = settings(path, "", models=MODELS)
-        if not path or not Path(path).exists():
-            c["model"] = args.default_model
-        return c
+        return settings(path, "", models=MODELS, default_model=args.default_model)
+
     def selection():
-        try:
-            stored = json.loads(Path(path).read_text(encoding="utf-8-sig")) if path else {}
-            name = stored.get("whisper_model", args.default_model)
-            retry = stored.get("model_retry", 0)
-            return (name if name in MODELS else args.default_model,
-                    retry if type(retry) is int and retry >= 0 else 0)
-        except (OSError, ValueError, AttributeError):
-            return args.default_model, 0
+        return model_selection(path, MODELS, args.default_model)
+
     def load(weights):
         return Model(str(weights), n_threads=min(6, os.cpu_count() or 4),
                      print_progress=False, print_realtime=False,

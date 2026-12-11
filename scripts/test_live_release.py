@@ -14,7 +14,7 @@ class LiveReleaseTest(unittest.TestCase):
     payload = (
         "obs-lan-interpreter-v0.0.1-beta.1-macos-arm64.pkg",
         "pilot", "Preparar.command", "Preparar-Argos.command", "Iniciar.command",
-        "worker_macos.py", "worker.py", "speech_gate.py", "mac_assets.py",
+        "worker_macos.py", "worker.py", "settings_contract.py", "speech_gate.py", "mac_assets.py",
         "mac_model_state.py", "mac_translation.py", "mac_argos.py",
         "mac-requirements.txt", "mac-argos-requirements.txt",
         "argos_assets.py", "MACOS.md", "MACOS-NOTICES.md",
