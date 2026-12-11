@@ -47,3 +47,10 @@ https://pypi.org/project/ctranslate2/4.9.2/ and
 https://github.com/astral-sh/python-build-standalone/releases/tag/20261208.
 Runner labels: https://docs.github.com/en/actions/reference/runners/github-hosted-runners
 Microsoft advisories: https://github.com/microsoft/onnxruntime/security/advisories
+
+Hosted run 48894522156 measured 15.15 seconds for the first English packet (10.93 seconds
+in the base-model worker). It reached verified Argos selection but the 20-second reader
+deadline expired before the first Argos packet. The scratch Intel Argos phase now uses
+a 75-second reader and a 90-second post-feed acknowledgement bound; timing is logged
+per phase. This does not alter runtime inference or readiness, skip malformed or
+mislabelled packets, or establish actual Argos performance until the native rerun.

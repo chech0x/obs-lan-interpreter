@@ -161,17 +161,28 @@ def exercise(exe, pkg_plugin, scratch, voice, weights, *, mode="bundled", argos=
                 def check_packet(phase, engine="whisper"):
                     with opener.open(listening + "/stream" + query, timeout=7) as stream:
                         assert stream.headers.get_content_type() == "text/event-stream"
+                        # Hosted x86_64 CPU Phase 1 already used 15.15 s end to end.
+                        # Allow the first Argos model load and translation on that runner;
+                        # leave the ordinary Apple Silicon and Whisper bounds unchanged.
+                        slow_intel_argos = intel and engine == "argos"
+                        if slow_intel_argos:
+                            (controls/"intel-argos-budget").touch()
+                        started = time.monotonic()
                         (controls/f"feed-{phase}").touch()
-                        deadline = time.monotonic() + 20
+                        budget = 75 if slow_intel_argos else 20
+                        deadline = started + budget
                         for line in stream:
                             if time.monotonic() > deadline:
-                                raise TimeoutError("No translated packet before deadline")
+                                raise TimeoutError(
+                                    f"No translated packet in {budget}s: phase={phase} "
+                                    f"expected={engine} feeder_done={(controls/f'fed-{phase}').exists()} "
+                                    f"owner_exit={owner.poll()}")
                             if not line.startswith(b"data: "):
                                 continue
                             packet = json.loads(line[6:])
                             size = validate_and_acknowledge(packet, engine, controls/f"packet-{phase}")
                             print(f"Phase {phase}: authenticated and decoded {engine} English PCM WAV "
-                                  f"({size} bytes)", flush=True)
+                                  f"({size} bytes, {time.monotonic()-started:.2f}s after feed requested)", flush=True)
                             return
                         raise AssertionError(
                             f"SSE closed without English packet: phase={phase} expected={engine} "

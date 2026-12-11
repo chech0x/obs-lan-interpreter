@@ -172,7 +172,9 @@ int main(int argc,char **argv){
     /* Closing libOBS closes the companion owner pipe. Keep it open after the
      * final PCM until the test listener validates the translated WAV, rather
      * than assuming the first Argos load fits inside the trailing silence. */
-    const uint64_t ack_deadline = os_gettime_ns() + 30000000000ull;
+    const bool slow_intel_argos = fixture_marker(argv[4], "intel-argos-budget");
+    const uint64_t ack_deadline = os_gettime_ns() +
+        (slow_intel_argos ? 90000000000ull : 30000000000ull);
     while (!fixture_marker(argv[4], "packet-2") && os_gettime_ns() < ack_deadline)
         os_sleep_ms(25);
     acknowledged = fixture_marker(argv[4], "packet-2");
