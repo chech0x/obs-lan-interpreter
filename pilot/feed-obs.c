@@ -14,13 +14,32 @@ static void verify(void *unused,obs_source_t *source,const struct audio_data *a,
     (void)unused;(void)source;
     passed=!muted&&a->data[0]&&a->frames==expected_count&&!memcmp(a->data[0],expected,a->frames*sizeof(float));
 }
+#ifdef OBS_LAN_FIXTURE_STAGED_FEED
+static bool phase_ready(const char *directory, unsigned phase) {
+    char marker[4096];
+    int length = snprintf(marker, sizeof(marker), "%s/feed-%u", directory, phase);
+    if (length < 0 || (size_t)length >= sizeof(marker)) return false;
+    const uint64_t deadline = os_gettime_ns() + 75000000000ull;
+    while (os_gettime_ns() < deadline) {
+        FILE *f = fopen(marker, "rb");
+        if (f) { fclose(f); return true; }
+        os_sleep_ms(50);
+    }
+    return false;
+}
+#endif
+
 int main(int argc,char **argv){
 #ifdef _WIN32
     if(argc!=2)return 1;
     FILE *in=NULL;if(fopen_s(&in,argv[1],"rb")||!in)return 1;
     const char *module_path="./obs-lan-interpreter.dll", *resources=".";
 #else
+#ifdef OBS_LAN_FIXTURE_STAGED_FEED
+    if(argc!=5)return 1;
+#else
     if(argc!=4)return 1;
+#endif
     FILE *in=fopen(argv[1],"rb");if(!in)return 1;
     const char *module_path=argv[2], *resources=argv[3];
 #endif
@@ -74,16 +93,44 @@ int main(int argc,char **argv){
         obs_source_update(filter,config);obs_data_release(config);
     }
     obs_source_filter_add(src,filter);obs_source_add_audio_capture_callback(src,verify,NULL);
-    uint64_t now=os_gettime_ns(),nframes=0;
+    uint64_t nframes=0;
     unsigned differences=0;
-    float samples[480];size_t n;
-    while((n=fread(samples,sizeof(float),480,in))>0){
-        struct obs_source_audio audio={.data={(const uint8_t *)samples},.frames=(uint32_t)n,
-          .speakers=SPEAKERS_MONO,.format=AUDIO_FORMAT_FLOAT_PLANAR,.samples_per_sec=48000,
-          .timestamp=now+nframes*1000000000ull/48000};
-        expected=samples;expected_count=n;passed=false;obs_source_output_audio(src,&audio);
-        if(!passed)++differences;nframes+=n;
-        os_sleepto_ns(now+nframes*1000000000ull/48000);
+    unsigned repeats = 1;
+#ifdef OBS_LAN_FIXTURE_STAGED_FEED
+    repeats = 2;
+#endif
+    float samples[480];
+    for (unsigned phase = 1; phase <= repeats; ++phase) {
+#ifdef OBS_LAN_FIXTURE_STAGED_FEED
+        if (!phase_ready(argv[4], phase)) return 17;
+        obs_properties_t *live = obs_source_properties(filter);
+        obs_property_t *ready = live ? obs_properties_get(live, "radio_status") : NULL;
+        bool active = ready && strstr(obs_property_description(ready), "Radio activa");
+        bool qr = live && obs_properties_get(live, "radio_qr");
+        if (live) obs_properties_destroy(live);
+        if (!active || !qr) return 19;
+        rewind(in);
+#endif
+        uint64_t now = os_gettime_ns(), phase_frames = 0;
+        size_t n;
+        while((n=fread(samples,sizeof(float),480,in))>0){
+            struct obs_source_audio audio={.data={(const uint8_t *)samples},.frames=(uint32_t)n,
+              .speakers=SPEAKERS_MONO,.format=AUDIO_FORMAT_FLOAT_PLANAR,.samples_per_sec=48000,
+              .timestamp=now+phase_frames*1000000000ull/48000};
+            expected=samples;expected_count=n;passed=false;obs_source_output_audio(src,&audio);
+            if(!passed)++differences;
+            nframes+=n;
+            phase_frames+=n;
+            os_sleepto_ns(now+phase_frames*1000000000ull/48000);
+        }
+#ifdef OBS_LAN_FIXTURE_STAGED_FEED
+        char done[4096];
+        int length = snprintf(done, sizeof(done), "%s/fed-%u", argv[4], phase);
+        if (length < 0 || (size_t)length >= sizeof(done)) return 18;
+        FILE *f = fopen(done, "wb");
+        if (!f) return 18;
+        fclose(f);
+#endif
     }
     fclose(in);
     obs_source_remove_audio_capture_callback(src,verify,NULL);

@@ -156,3 +156,24 @@ the same process loads Argos only when selected. A validated previous cache
 does not download again. The package does not contain Argos model weights.
 An ARM64 test runtime built without the optional wheels will not offer
 preparation, and this is not a statement about redistribution rights.
+
+
+### Extracted filter to radio, in private CI
+
+After the normal package expansion and signature verification, the native smoke
+recipe makes a disposable copy at the exact home-relative plugin path under a
+synthetic HOME. The only substituted scripts in that resealed copy are CI
+observers: bind two ephemeral loopback ports, suppress Bonjour, expose the test
+link only inside scratch, and suspend only the first owned Rust process. The
+compiled filter and the speech service code are unchanged. Whisper Base and the
+English Piper voice are verified caches outside the bundle. Test code, ports and
+fault controls are absent from the actual package.
+
+A headless libOBS host creates the filter and feeds the same prerecorded
+Spanish clip twice. The browser-equivalent client checks 403 without the key,
+then authenticates, receives private loopback SSE audio and verifies the
+Piper MP3 before and after the owned transport is recovered. The test asserts
+the listening address and QR bytes are unchanged, the original PCM is intact,
+and closing libOBS releases both listening ports and leaves no owned Rust or
+speech worker. This is a local CI test, not a test of physical capture, Bonjour,
+a real installation, or phone playback.

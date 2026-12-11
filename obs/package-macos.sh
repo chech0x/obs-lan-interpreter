@@ -194,6 +194,15 @@ if [[ "$native_pkg_smoke" == 1 ]]; then
     OBS_LAN_NATIVE_CAPTURE_ONLY=1 "$work/smoke" "$extracted_bin" "$extracted_resources" "$extracted_runtime"
     "$extracted_runtime/python/bin/python3.12" -E -s -B pilot/check_extracted_runtime.py \
         "$extracted_runtime" "$OBS_LAN_CI_NATIVE_VOICE_CACHE"
+    if [[ "${OBS_LAN_CI_NATIVE_PKG_E2E:-0}" == 1 ]]; then
+        [[ -f "${OBS_LAN_CI_NATIVE_BASE_WEIGHT:-}" ]] || exit 6
+        clang -std=c11 -arch arm64 -O2 -DOBS_LAN_FIXTURE_STAGED_FEED=1 "${includes[@]}" \
+            pilot/feed-obs.c "$libobs" "-Wl,-rpath,$frameworks" -o "$work/extracted-feed"
+        mkdir "$work/e2e"
+        "$extracted_runtime/python/bin/python3.12" -E -s -B pilot/ci_extracted/check.py \
+            "$work/extracted-feed" "$extracted" "$work/e2e" \
+            "$OBS_LAN_CI_NATIVE_VOICE_CACHE" "$OBS_LAN_CI_NATIVE_BASE_WEIGHT"
+    fi
     echo 'Private ARM64 PKG expanded, home-relative plugin loaded, and relocated runtime passed.'
     exit 0  # No release output, signing, notarizing, checksum publishing, or installation.
 fi

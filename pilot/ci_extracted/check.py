@@ -1,0 +1,183 @@
+"""Drive real libOBS and signed scratch bundle through a private two-phase test."""
+import base64
+import hashlib
+import io
+import json
+import os
+import re
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import sys
+import time
+from urllib.error import HTTPError
+from urllib.request import ProxyHandler, build_opener
+
+
+def until(description, check, *, seconds=30):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            result = check()
+        except (OSError, ValueError):
+            result = None
+        if result:
+            return result
+        time.sleep(.1)
+    raise TimeoutError(description)
+
+
+def port():
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        return listener.getsockname()[1]
+
+
+def gone(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    return False
+
+
+def listen_closed(number):
+    with socket.socket() as probe:
+        probe.settimeout(.2)
+        return probe.connect_ex(("127.0.0.1", number)) != 0
+
+
+def exercise(exe, pkg_plugin, scratch, voice, weights):
+    import imageio_ffmpeg
+    import qrcode
+    root = scratch / "isolated-home"
+    state = root / "Library/Application Support/OBS LAN Interpreter"
+    plugin = root / "Library/Application Support/obs-studio/plugins/" / pkg_plugin.name
+    plugin.parent.mkdir(parents=True)
+    subprocess.run(["/usr/bin/ditto", pkg_plugin, plugin], check=True, timeout=120)
+    binary = plugin / "Contents/MacOS/obs-lan-interpreter"
+    resources = plugin / "Contents/Resources"
+    scripts = resources / "native-runtime/scripts"
+    source = Path(__file__).resolve().parent
+    (scripts / "supervise_macos.py").rename(scripts / "supervise_macos_impl.py")
+    shutil.copy2(source/"companion.py", scripts/"supervise_macos.py")
+    shutil.copy2(source/"observe_speech.py", scripts/"observe_speech.py")
+    # Only reseal the scratch copy containing the injected entrypoint.
+    subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", plugin], check=True, timeout=40)
+    subprocess.run(["/usr/bin/codesign", "--verify", "--strict", plugin], check=True, timeout=25)
+    state.mkdir(mode=0o700)
+    cache = state / "voice-ljspeech"
+    shutil.copytree(voice, cache)
+    (state/"models").mkdir(mode=0o700)
+    shutil.copy2(weights, state/"models/ggml-base.bin")
+    controls = scratch / "controls"
+    controls.mkdir(mode=0o700)
+    pcm_path = controls / "audio.f32"
+    ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+    subprocess.run([ffmpeg, "-nostdin", "-v", "error", "-i",
+                    source.parent/"fixtures/synthetic-es.wav", "-af", "adelay=600:all=1,apad=pad_dur=3",
+                    "-ar", "48000", "-ac", "1", "-f", "f32le", pcm_path], check=True, timeout=15)
+    http, pcm = port(), port()
+    while http == pcm:
+        pcm = port()
+    env = {k:v for k,v in os.environ.items() if not k.startswith("OBS_LAN_")}
+    env.update(HOME=str(root), ONLY_CI_EXTRACTED_INTERPRETER="1", ONLY_CI_HTTP=str(http),
+               OBS_LAN_PILOT_PCM_PORT=str(pcm), OBS_LAN_FIXTURE_MODEL="base")
+    for key in ("http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+        env[key] = "http://127.0.0.1:1"
+    env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1"
+    opener = build_opener(ProxyHandler({}))
+    with (scratch/"fixture.log").open("wb") as log:
+        with subprocess.Popen([exe, pcm_path, binary, resources, controls], cwd=root,
+                              env=env, stdout=log, stderr=log) as owner:
+            try:
+                run = until("Filter did not start its owned native companion",
+                            lambda: next(state.glob("native.*/test-url"), None)).parent
+                listening = f"http://127.0.0.1:{http}"
+                url = (run/"test-url").read_text(encoding="ascii")
+                assert url.startswith(listening + "/?key=")
+                query = "?" + url.split("/?",1)[1]
+
+                def ready():
+                    stage = json.loads((run/"radio.json").read_text())["state"]
+                    if stage != "ready" or not (run/"ready").is_file():
+                        return False
+                    with opener.open(listening + "/model" + query, timeout=.6) as r:
+                        state = json.load(r)
+                    return state.get("state") == "ready" and state.get("active") == "base"
+
+                def check_packet(phase):
+                    with opener.open(listening + "/stream" + query, timeout=7) as stream:
+                        assert stream.headers.get_content_type() == "text/event-stream"
+                        (controls/f"feed-{phase}").touch()
+                        deadline = time.monotonic() + 20
+                        for line in stream:
+                            if time.monotonic() > deadline:
+                                raise TimeoutError("No translated packet before deadline")
+                            if not line.startswith(b"data: "):
+                                continue
+                            packet = json.loads(line[6:])
+                            assert (packet["source_lang"], packet["target_lang"],
+                                    packet["translation_engine"]) == ("es", "en", "whisper")
+                            assert any(token in packet["es"].lower() for token in ("familia", "prueba"))
+                            assert any(token in packet["en"].lower() for token in ("family", "test", "radio"))
+                            audio = base64.b64decode(packet["mp3"], validate=True)
+                            subprocess.run([ffmpeg,"-nostdin","-v","error","-i","pipe:0","-f","null","-"],
+                                           input=audio, check=True, timeout=10)
+                            print(f"Phase {phase}: authenticated and decoded English MP3 ({len(audio)} bytes)", flush=True)
+                            return
+                        raise AssertionError("SSE closed without English packet")
+
+                until("Initial companion did not become healthy", ready)
+                expected = io.BytesIO()
+                qrcode.make(url).save(expected, format="PNG")
+                before = (run/"qr.png").read_bytes()
+                assert before == expected.getvalue(), "QR does not encode the expected listening URL"
+                qr_sha = hashlib.sha256(before).digest()
+                unauthenticated = listening + "/stream"
+                try:
+                    opener.open(unauthenticated, timeout=1).close()
+                except HTTPError as exc:
+                    assert exc.code == 403
+                else:
+                    raise AssertionError("Missing-key stream was not protected")
+                check_packet(1)
+                until("First source did not finish", (controls/"fed-1").exists)
+                (run/"suspend-owned").touch()
+                until("Owned unresponsive transport was not replaced", (run/"radio-2").exists, seconds=30)
+                until("Replacement transport did not restore model readiness", ready)
+                assert (run/"test-url").read_text(encoding="ascii") == url
+                assert hashlib.sha256((run/"qr.png").read_bytes()).digest() == qr_sha
+                check_packet(2)
+                assert owner.wait(timeout=30) == 0
+                report = (scratch/"fixture.log").read_text(errors="replace")
+                assert "0 mismatched block(s)" in report and "OBS original verified:" in report
+                assert not (run/"ready").exists() and not (run/"qr.png").exists()
+                assert json.loads((run/"radio.json").read_text())["state"] == "stopped"
+                pids = [int((run/f"{kind}-{n}").read_text()) for kind in ("radio","worker") for n in (1,2)]
+                until("Owned radio or speech process survived OBS closure", lambda: all(map(gone,pids)), seconds=10)
+                until("Listener survived OBS closure", lambda: listen_closed(http) and listen_closed(pcm), seconds=5)
+                assert not (run/"radio-3").exists()
+                print("Same QR+address, original PCM intact, authenticated audio across recovery, all owned children exited.", flush=True)
+            except Exception:
+                for path in (scratch/"fixture.log", *state.glob("native.*/native.log"),
+                             *state.glob("native.*/pilot.log")):
+                    if path.is_file():
+                        detail = path.read_text(errors="replace")[-5000:]
+                        safe = re.sub(r"key=[a-fA-F0-9]{32}", "key=[redacted]", detail)
+                        print(f"--- {path.name} (tail) ---\n{safe}", file=sys.stderr)
+                raise
+            finally:
+                if owner.poll() is None:
+                    owner.terminate()
+                    try:
+                        owner.wait(timeout=8)
+                    except subprocess.TimeoutExpired:
+                        owner.kill()
+                        owner.wait(timeout=5)
+
+
+if __name__ == "__main__":
+    exercise(*map(Path, sys.argv[1:]))
+
