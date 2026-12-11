@@ -41,7 +41,7 @@ class NativeCompanionTests(unittest.TestCase):
             root = Path(tmp)
             radio, bonjour = Mock(), Mock()
             radio.poll.return_value = None
-            pending = Mock(side_effect=[False, False, False, True, True])
+            pending = Mock(side_effect=lambda: pending.call_count >= 6)
             launch = Mock(side_effect=[radio, bonjour])
             cleanup = Mock()
             def write_qr(link, path):

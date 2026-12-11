@@ -62,61 +62,110 @@ def status(directory, state):
     temporary.replace(directory / "radio.json")
 
 
+@dataclass(frozen=True)
+class ProbePolicy:
+    startup: int = 100
+    interval: float = .6
+    misses: int = 3
+    stable: int = 16
+    backoff: tuple = (.5, 1., 2., 4.)
+
+
 def run(directory, host, ip, key, argos, pilot, python, worker, models, voice,
-        owner_gone, launch, check, stop, write_qr, show_qr, delay):
+        owner_gone, launch, check, stop, write_qr, show_qr, delay, *, policy=ProbePolicy()):
     links = urls(ip, host, PORT, key)
     env = configuration(directory, key, argos)
+    args = [pilot, f"{ip}:{links.port}", python, worker,
+            "--models", models, "--voice", voice]
     radio = bonjour = None
+    ready = directory / "ready"
+    attempts = 0
+    failed = stable = 0
+
+    def retire():
+        nonlocal radio
+        # The media heartbeat is not a transport probe. Clear it before and
+        # after waiting for the exact child, in case its last write raced us.
+        ready.unlink(missing_ok=True)
+        if radio is not None:
+            stop(radio)
+            radio = None
+        ready.unlink(missing_ok=True)
+
     try:
         if owner_gone():
             return
         status(directory, "starting")
-        radio = launch([pilot, f"{ip}:{links.port}", python, worker,
-                        "--models", models, "--voice", voice], env, "pilot.log")
-        # A bounded startup wait is not a session expiry.
-        for _ in range(100):
+        while not owner_gone():
+            token = secrets.token_hex(16)
+            radio = launch(args, {**env, "OBS_LAN_PILOT_HEALTH": token}, "pilot.log")
+            responsive = False
+            # This waits for the authenticated transport, not model load/READY.
+            for _ in range(policy.startup):
+                if owner_gone() or radio.poll() is not None:
+                    break
+                if check(links.ip, token) and radio.poll() is None:
+                    responsive = True
+                    break
+                delay(.25)
             if owner_gone():
-                status(directory, "stopped")
-                return
-            if radio.poll() is not None:
                 break
-            if check(links.ip) and radio.poll() is None:
+            if responsive:
+                if bonjour is None:
+                    bonjour = launch([DNS, "-R", "OBS LAN Interpreter", "_http._tcp", "local",
+                                      str(links.port), "path=/"], {}, "bonjour.log")
+                    write_qr(links.ip, directory / "qr.png")
+                status(directory, "ready")
+                failed = stable = 0
+                while not owner_gone():
+                    request = directory / "show-qr"
+                    if request.is_file():
+                        request.unlink(missing_ok=True)
+                        show_qr(directory / "qr.png")
+                    delay(policy.interval)
+                    if owner_gone() or radio.poll() is not None:
+                        break
+                    if check(links.ip, token):
+                        failed = 0
+                        stable = min(stable + 1, policy.stable)
+                        if stable >= policy.stable:
+                            attempts = 0
+                    else:
+                        stable = 0
+                        failed += 1
+                        if failed >= policy.misses:
+                            break
+            if owner_gone() or bonjour is None:
                 break
-            delay(.25)
-        else:
-            status(directory, "unavailable")
-            return
-        if radio.poll() is not None:
-            status(directory, "unavailable")
-            return
-        if owner_gone():
-            status(directory, "stopped")
-            return
-        # The advertised service and its TXT record deliberately omit the access key.
-        bonjour = launch([DNS, "-R", "OBS LAN Interpreter", "_http._tcp", "local",
-                         str(links.port), "path=/"], {}, "bonjour.log")
-        # IP QR does not depend on .local resolution; Bonjour still enables discovery.
-        write_qr(links.ip, directory / "qr.png")
-        status(directory, "ready")
-        while not owner_gone() and radio.poll() is None:
-            request = directory / "show-qr"
-            if request.is_file():
-                request.unlink(missing_ok=True)
-                show_qr(directory / "qr.png")
-            delay(.25)
-        status(directory, "stopped" if owner_gone() else "unavailable")
+            retire()
+            if attempts >= len(policy.backoff):
+                break
+            status(directory, "recovering")
+            delay(policy.backoff[attempts])  # Event.wait wakes on owner EOF.
+            attempts += 1
     except (OSError, ValueError):
-        status(directory, "unavailable")
-        return
+        pass
     finally:
         try:
             if bonjour is not None:
                 stop(bonjour)
         finally:
-            if radio is not None:
-                stop(radio)
-            (directory / "qr.png").unlink(missing_ok=True)
-            (directory / "ready").unlink(missing_ok=True)
+            try:
+                retire()
+            finally:
+                (directory / "qr.png").unlink(missing_ok=True)
+                status(directory, "stopped" if owner_gone() else "unavailable")
+
+
+def local_transport_check(url, token):
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    base, query = url.split("/?", 1)
+    health_url = f"{base}/_interpreter/health?{query}"
+    try:
+        with opener.open(health_url, timeout=.4) as response:
+            return response.read(33) == token.encode("ascii")
+    except OSError:
+        return False
 
 
 def live(args):
@@ -192,19 +241,12 @@ def live(args):
                     with contextlib.suppress(ProcessLookupError):
                         os.killpg(child.pid, signal.SIGKILL)
                     child.wait(timeout=2)
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        def verify(url):
-            try:
-                with opener.open(url, timeout=.4) as response:
-                    return b"new EventSource" in response.read(65536)
-            except OSError:
-                return False
         def open_image(path):
             subprocess.run(["/usr/bin/open", str(path)], timeout=3, check=False,
                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         run(work, host, ip, key, argos, root / "pilot", Path(sys.executable),
             Path(__file__).with_name("worker_macos.py"), models,
-            voice, stop.is_set, launch, verify,
+            voice, stop.is_set, launch, local_transport_check,
             stop_child, lambda url, path: qrcode.make(url).save(path), open_image, stop.wait)
 
 

@@ -81,3 +81,26 @@ or microphone are involved.
 A signed distributable, real first-use OBS on an M2, phone experience and
 runtime dependency redistribution remain separate go/no-go gates. The usual
 non-native package/ZIP and its existing manual trial paths are unchanged.
+
+## Transport recovery
+
+The Apple Silicon companion probes the already authenticated radio HTTP
+listener with a separate capability for each owned child. Silence, missing
+chunks, and a busy or not-yet-loaded model do not count as failures. Three
+consecutive misses (or a child exit) trigger recovery only while the OBS
+owner pipe is still open. The old child is retired and its media heartbeat
+cleared; four attempts use 0.5, 1, 2 and 4 second backoffs. A stable run
+replenishes that retry budget. If a different process takes the port, the
+companion does not evict it or change ports.
+
+The listening URL, QR file bytes and Bonjour announcement remain unchanged
+through a successful recovery. A terminal failure removes the QR and media
+heartbeat and stops the companion's announcement. The same per-session
+access key is kept; only the private health capability changes. The QR will
+need to change if the Mac changes IP or an OBS session is restarted, which
+is outside this recovery scope.
+
+The native CI smoke runs policy tests and a real ephemeral-loopback Rust
+process fixture. It tests replacement after an owned process exits,
+including browser authorization and transport without model readiness.
+There is no microphone, live OBS session, or external Bonjour registration.

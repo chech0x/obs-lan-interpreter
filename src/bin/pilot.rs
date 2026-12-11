@@ -77,6 +77,16 @@ fn handle(mut c:TcpStream,state:Broadcast,key:Option<Arc<str>>,model_status:Mode
     let (path,qs)=path.split_once('?').unwrap_or((path,""));
     let valid=key.as_ref().is_none_or(|k| qs.strip_prefix("key=")==Some(k.as_ref()));
     if !valid {return c.write_all(b"HTTP/1.0 403 Forbidden\r\nContent-Length: 0\r\n\r\n");}
+    if path=="/_interpreter/health" && key.is_some() {
+        // This is an authenticated, generation-specific transport probe, not
+        // the Whisper/Piper ready check. It never waits on model or SSE state.
+        if let Some(token) = env::var("OBS_LAN_PILOT_HEALTH").ok()
+            .filter(|s| s.len()==32 && s.bytes().all(|b| b.is_ascii_hexdigit())) {
+            write!(c,"HTTP/1.0 200 OK\r\nCache-Control: no-store\r\nContent-Length: {}\r\n\r\n{}", token.len(), token)?;
+            return Ok(());
+        }
+        return c.write_all(b"HTTP/1.0 404 Not Found\r\nContent-Length: 0\r\n\r\n");
+    }
     if path=="/model" {
         let payload=env::var_os("OBS_LAN_PILOT_MODEL_STATE")
             .and_then(|path| std::fs::read_to_string(path).ok())

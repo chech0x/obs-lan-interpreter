@@ -125,6 +125,7 @@ const char *lan_native_status(void) {
     (void)fgets(buf, sizeof(buf), f);
     fclose(f);
     if (strstr(buf, "\"ready\"")) return "Radio: QR disponible";
+    if (strstr(buf, "\"recovering\"")) return "Radio: reconectando en el mismo enlace";
     if (strstr(buf, "\"occupied\"")) return "Radio: ya hay una instancia en uso";
     if (strstr(buf, "\"no-network\"")) return "Radio: falta una red local privada";
     if (strstr(buf, "\"missing-voice\"")) return "Radio: falta la voz local";
