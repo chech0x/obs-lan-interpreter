@@ -18,6 +18,24 @@ Prototipo local de traducción simultánea. El filtro copia audio de una fuente 
 - En Windows x64, con Visual Studio 2022 Build Tools para C++ y OBS 33.1.0-beta1 en la ruta estándar: `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\obs\test-windows.ps1`.
 - La prueba nativa usa una copia de las bibliotecas de OBS bajo `.obs-lab`; no escribe en OBS ni en sus escenas o perfiles. Si faltan los encabezados, los descarga del release oficial y comprueba su SHA-256.
 
+## Requisitos por sistema operativo
+
+Estos requisitos distinguen el filtro que ya se compiló, la demo local de desarrollo y el futuro intérprete en vivo. El CI valida el filtro con **OBS Studio 33.1.0-beta1**; no declara compatibilidad con otras versiones de OBS.
+
+| Equipo | Para instalar el filtro de captura | Qué se verificó |
+| --- | --- | --- |
+| Windows x64 | Windows de 64 bits, OBS Studio **33.1.0-beta1 x64** instalado y permisos para instalar el filtro en `%ProgramData%\obs-studio\plugins`. Paquete: ZIP x64. | Windows 11 en AQUAMAN y Windows x64 en GitHub Actions. Windows 10 no se probó para este paquete. |
+| macOS Intel | Mac Intel **x86_64**, OBS Studio **33.1.0-beta1 Intel** instalado y el `.pkg` Intel. El binario del filtro se compila con mínimo **macOS 13**; usa una versión que también cumpla los requisitos de OBS. | Compilación y carga con libOBS en runner Intel de macOS 15. Falta la instalación gráfica en un Mac físico. |
+| macOS Apple Silicon | Mac **arm64** (M1, M2 o posterior), OBS Studio **33.1.0-beta1 Apple Silicon** instalado y el `.pkg` ARM64. El binario del filtro se compila con mínimo **macOS 13**; usa una versión que también cumpla los requisitos de OBS. OBS y el filtro deben correr en la misma arquitectura. | Compilación y carga con libOBS en runner ARM64 de macOS 15. Falta la instalación gráfica en un Mac físico. |
+
+- **Al instalar el filtro:** no necesitas Python, Rust, Whisper ni Piper como dependencias separadas. Los `.pkg` de prueba no están notarizados; no desactives Gatekeeper globalmente. Los paquetes no incluyen ni instalan OBS.
+- **Al compilar o probar el código:** Rust estable para el núcleo; Visual Studio 2022 Build Tools con carga de C++ y Windows SDK para la prueba nativa en Windows; Xcode/Command Line Tools en Mac. Los scripts de CI descargan y verifican los insumos de OBS.
+- **Al levantar la demo de paquetes:** es una prueba aislada que se ejecutó en Windows x64 con Python **3.12** y `zeroconf` en un entorno de prueba. No es parte del ZIP del filtro y no hay un servidor de demo para macOS validado. OBS no es necesario para correr esa demo.
+- **Al escuchar:** desde iPhone, Android, Windows o Mac basta un navegador actualizado con EventSource y Web Audio y conexión al mismo Wi-Fi/LAN. No instales OBS, Python ni ninguna app en el equipo oyente. Los permisos de red y cómo probar por nombre o IP están abajo.
+- **Para la futura radio en vivo:** todavía no están fijados los requisitos de CPU/GPU, memoria y almacenamiento para modelos locales y concurrencia. Whisper y Piper se probaron por separado, no como parte de los paquetes actuales.
+
+Consulta la [versión de OBS probada](https://github.com/obsproject/obs-studio/releases/tag/33.1.0-beta1) y la [matriz de empaquetado del proyecto](https://github.com/chech0x/obs-lan-interpreter/pull/1).
+
 ## Red local y descubrimiento mDNS
 
 El núcleo está escrito en **Rust** y el filtro de OBS usa un adaptador pequeño en **C**. **Python solo se usó en la demo temporal** que reproduce un MP3 en bucle. No es un requisito del filtro ni de la radio definitiva, que aún no viene en los paquetes de captura.
