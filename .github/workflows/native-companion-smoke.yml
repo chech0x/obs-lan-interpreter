@@ -2,7 +2,7 @@ name: Private native companion smoke
 
 on:
   push:
-    branches: [test/interpreter-native-smoke, test/interpreter-thin-smoke]
+    branches: [test/interpreter-native-smoke, test/interpreter-apple-dock-smoke]
   workflow_dispatch:
     inputs:
       with_argos:
@@ -25,7 +25,7 @@ permissions:
 
 jobs:
   native-smoke:
-    if: ${{ github.ref != 'refs/heads/test/interpreter-thin-smoke' }}
+    if: ${{ github.ref != 'refs/heads/test/interpreter-apple-dock-smoke' }}
     runs-on: macos-26
     timeout-minutes: 30
     env:
@@ -45,13 +45,13 @@ jobs:
       # No artifact upload or publishing. The staging script deletes its scratch.
 
   thin-runtime-smoke:
-    if: ${{ inputs.with_thin || inputs.with_thin_argos || github.ref == 'refs/heads/test/interpreter-thin-smoke' }}
+    if: ${{ inputs.with_thin || inputs.with_thin_argos || github.ref == 'refs/heads/test/interpreter-apple-dock-smoke' }}
     runs-on: macos-26
     timeout-minutes: 35
     env:
       OBS_LAN_CI_NATIVE_SMOKE: '1'
       OBS_LAN_CI_NATIVE_THIN_ONLY: '1'
-      OBS_LAN_CI_NATIVE_THIN_ARGOS: ${{ (inputs.with_thin_argos || (github.event_name == 'push' && github.ref == 'refs/heads/test/interpreter-thin-smoke')) && '1' || '0' }}
+      OBS_LAN_CI_NATIVE_THIN_ARGOS: ${{ (inputs.with_thin_argos || (github.event_name == 'push' && github.ref == 'refs/heads/test/interpreter-apple-dock-smoke')) && '1' || '0' }}
       OBS_LAN_CI_THIN_SOURCE_RECEIPT: '1'
       RUSTUP_TOOLCHAIN: '1.100.1'
     steps:
