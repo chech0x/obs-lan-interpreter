@@ -10,11 +10,15 @@ Si una charla, un culto o una capacitación es en español y parte del público 
 
 ## 1. Elige el paquete correcto
 
-| Sistema | Qué puedes probar |
-| --- | --- |
-| [Mac Apple Silicon](#mac-apple-silicon-m1-m2-y-posteriores) | Piloto con micrófono, traducción español → inglés, Piper y radio local. |
-| [Windows x64](#windows-x64) | Piloto de desarrollo con radio. El ZIP de captura, por separado, no traduce. |
-| [Mac Intel](#mac-intel) | PKG de captura probado en CI. No incluye el piloto de traducción y radio. |
+**Si buscas traducir y escuchar en el celular, no elijas un paquete marcado «solo captura».** Los tres sistemas usan un filtro de OBS, pero todavía no tienen la misma instalación:
+
+| Sistema | Qué puedes hacer hoy | Qué necesitas para partir |
+| --- | --- | --- |
+| [Mac Apple Silicon](#mac-apple-silicon-m1-m2-y-posteriores) | Traducir español → inglés y escuchar por QR. Whisper se descarga al elegirlo, con progreso en OBS. | **ZIP del piloto completo:** PKG, Python 3.12 ARM64 y los comandos de preparación y arranque incluidos. |
+| [Windows x64](#windows-x64) | Traducir y escuchar desde el **piloto de desarrollo** con Whisper para reconocer, Argos opcional para traducir y Piper para generar la voz. | Un entorno de laboratorio con WSL/Docker para Whisper y Python/Piper. El ZIP de captura no instala ese entorno, no abre una radio y no ofrece el flujo de descarga de modelos de Mac. |
+| [Mac Intel](#mac-intel) | Cargar el filtro y comprobar **solo captura**. | PKG x86_64. Aún no hay un piloto de traducción, voz y radio validado para Intel. |
+
+El objetivo es dejar el mismo recorrido en los tres: **instalar → abrir OBS → elegir modelo → escanear QR**. Los pasos que siguen describen únicamente lo que se puede hacer hoy.
 
 Los paquetes de captura se preparan para **OBS Studio 33.1.0-beta1** en la arquitectura correspondiente. Consulta [Releases](https://github.com/chech0x/obs-lan-interpreter/releases) para las publicaciones y [Actions](https://github.com/chech0x/obs-lan-interpreter/actions) para los artefactos de prueba. **No descargues el paquete de captura si necesitas la radio lista para probar.**
 
