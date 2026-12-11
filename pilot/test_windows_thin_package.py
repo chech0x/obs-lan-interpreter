@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 import zipfile
 
-from windows_thin_package import BINARIES, BUILD_FILE, FILES, verify_zip, windows_pe
+from windows_thin_package import BINARIES, BUILD_FILE, FILES, assert_no_fixture, verify_zip, windows_pe
 
 
 def header(machine=0x8664, dll=False):
@@ -26,6 +26,14 @@ class ThinWindowsPackage(unittest.TestCase):
         for blob,dll in [(b"bad",False),(header(machine=0xaa64),False),(header(dll=True),False)]:
             with self.subTest(blob=blob),self.assertRaises(ValueError):
                 windows_pe(blob,dll=dll)
+
+    def test_normal_private_binary_rejects_fixture_hooks(self):
+        clean={key:header(dll=dll) for key,dll in BINARIES.items()}
+        assert_no_fixture(clean)
+        path=next(iter(clean))
+        for raw in (b"OBS_LAN_NATIVE_CAPTURE_ONLY","ONLY_CI_HTTP".encode("utf-16-le"),b"--fixture"):
+            with self.subTest(marker=raw),self.assertRaisesRegex(ValueError,"Fixture hook"):
+                assert_no_fixture({**clean,path:clean[path]+raw})
 
     def test_closed_manifest_refuses_wheels_weights_and_extra_exes(self):
         for extra in ("python.exe","imageio_ffmpeg.whl","models/voice.onnx"):

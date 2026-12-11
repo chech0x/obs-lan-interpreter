@@ -1,11 +1,13 @@
 param(
     [string]$ObsRoot = (Join-Path $env:ProgramFiles 'obs-studio'),
     [string]$PackageVersion = '',
-    [switch]$NativeFixture
+    [switch]$NativeFixture,
+    [switch]$NativeThin
 )
 
 $ErrorActionPreference = 'Stop'
-if ($NativeFixture -and $PackageVersion) { throw 'Fixture cannot produce a distributable package' }
+if (($NativeFixture -or $NativeThin) -and $PackageVersion) { throw 'Native test or private thin builds do not use the release packaging path' }
+if ($NativeFixture -and $NativeThin) { throw 'Select one native build mode' }
 $project = Split-Path -Parent $PSScriptRoot
 $lab = Join-Path $project '.obs-lab'
 $spec = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'buildspec.json') -Raw | ConvertFrom-Json
@@ -44,9 +46,10 @@ try {
     $inc = "/I$sdk"
     $local = "/I$PSScriptRoot"
     $inputs = @((Join-Path $PSScriptRoot 'plugin.c'))
-    if ($NativeFixture) {
-        $inputs += '/DOBS_LAN_BUNDLED_COMPANION=1','/DOBS_LAN_NATIVE_WINDOWS_TEST=1',(Join-Path $PSScriptRoot 'native_windows.c')
+    if ($NativeFixture -or $NativeThin) {
+        $inputs += '/DOBS_LAN_BUNDLED_COMPANION=1',(Join-Path $PSScriptRoot 'native_windows.c')
     }
+    if ($NativeFixture) { $inputs += '/DOBS_LAN_NATIVE_WINDOWS_TEST=1' }
     & cl.exe /nologo /std:c11 /experimental:c11atomics /MD /O2 /LD $inc $local @inputs obs-import.lib /link "/OUT:$module"
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $headers = & dumpbin.exe /headers $module
@@ -62,6 +65,7 @@ try {
         }
     }
 
+    if (!$NativeThin) {
     & cl.exe /nologo /std:c11 /MD /O2 $inc $local (Join-Path $PSScriptRoot 'smoke.c') obs-import.lib /link /OUT:smoke-capture.exe
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     if ($NativeFixture) { $env:OBS_LAN_NATIVE_CAPTURE_ONLY = '1' }
@@ -74,8 +78,24 @@ try {
     if ($NativeFixture) {
         & cl.exe /nologo /std:c11 /MD /O2 /DOBS_LAN_FIXTURE_STAGED_FEED=1 $inc $local (Join-Path $project 'pilot\feed-obs.c') obs-import.lib /link /OUT:feed-native.exe
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        & cl.exe /nologo /std:c11 /MT /O2 (Join-Path $project 'pilot\ci_bootstrap\windows-owner.c') /link /OUT:windows-owner.exe
+    }
+    }
+    if ($NativeFixture -or $NativeThin) {
+        $ownerFlags = @()
+        if ($NativeFixture) { $ownerFlags += '/DOBS_LAN_NATIVE_WINDOWS_TEST=1' }
+        & cl.exe /nologo /std:c11 /MT /O2 @ownerFlags (Join-Path $project 'pilot\ci_bootstrap\windows-owner.c') /link /OUT:windows-owner.exe
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
+
+    if ($NativeThin) {
+        & cl.exe /nologo /std:c11 /MD /O2 $inc $local (Join-Path $PSScriptRoot 'smoke-load-windows.c') obs-import.lib /link /OUT:smoke-load-windows.exe
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $compiler = (Get-Item -LiteralPath (Get-Command cl.exe).Source).VersionInfo.FileVersion
+        $hostObs = Get-Item -LiteralPath (Join-Path $bin 'obs.dll')
+        $record = [ordered]@{cl=$compiler; host_libobs_version=$hostObs.VersionInfo.FileVersion; mode='private-no-fixture';
+            sdk=$version; flags=@('/std:c11','/experimental:c11atomics','/MD','/O2','/LD','OBS_LAN_BUNDLED_COMPANION=1');
+            host_libobs_sha256=(Get-FileHash -LiteralPath $hostObs.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}
+        $record | ConvertTo-Json -Compress | Set-Content -LiteralPath 'thin-build.json' -Encoding ASCII
     }
 
     if ($PackageVersion) {

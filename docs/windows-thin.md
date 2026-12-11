@@ -14,6 +14,12 @@ Whisper, la voz Piper y Argos no se incluyen en el ZIP. Argos es opcional:
 el runtime extra y los modelos se preparan solo al elegirlo. Los cachés
 verificados pueden utilizarse sin conexión después de prepararlos.
 
+El ZIP privado no es un instalador firmado y no corresponde a un release
+publicado. Si Windows marca el archivo como descargado de Internet, verifica
+primero su SHA-256 y origen. Si tu política de PowerShell lo bloquea, respétala;
+no cambies la política global para instalarlo. Requiere el runtime VC++ que
+usa OBS en Windows; el ZIP no lo redistribuye.
+
 La descarga y el uso de Argos dependen de que la integración en el filtro
 esté incluida y validada. Este borrador no prueba el flujo de OBS completo
 ni autoriza publicar o distribuir un candidato. Resguarda el ZIP, sus fuentes

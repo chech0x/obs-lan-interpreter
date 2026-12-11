@@ -76,8 +76,14 @@ static bool read_python(HANDLE read, WCHAR *path, const WCHAR *cache) {
     return attr!=INVALID_FILE_ATTRIBUTES && !(attr&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT));
 }
 int wmain(int argc, WCHAR **argv) {
-    if ((argc!=5 && argc!=6) || wcscmp(argv[1],L"--run") || wcscmp(argv[3],L"--runtime") ||
-        (argc==6 && wcscmp(argv[5],L"--fixture"))) return 2;
+    const WCHAR *fixture_args=L"";
+#ifdef OBS_LAN_NATIVE_WINDOWS_TEST
+    if (argc==6 && !wcscmp(argv[5],L"--fixture")) fixture_args=L" --fixture";
+    else if (argc!=5) return 2;
+#else
+    if (argc!=5) return 2;
+#endif
+    if (wcscmp(argv[1],L"--run") || wcscmp(argv[3],L"--runtime")) return 2;
     if (gone()) return 0;
     const WCHAR *run=argv[2], *root=argv[4];
     WCHAR sys[CAP], ps[CAP], launch[CAP], script[CAP], cache[CAP], status[CAP], python[CAP];
@@ -114,7 +120,7 @@ int wmain(int argc, WCHAR **argv) {
     if (gone()) return 0;
     if (_snwprintf_s(command,CAP*6,_TRUNCATE,
         L"\"%ls\" -E -s -B \"%ls\" --run \"%ls\" --runtime \"%ls\"%ls",
-        python,script,run,root,argc==6?L" --fixture":L"")<0) return 2;
+        python,script,run,root,fixture_args)<0) return 2;
     PROCESS_INFORMATION worker={0};
     if (!spawn(python,command,root,GetStdHandle(STD_INPUT_HANDLE),GetStdHandle(STD_OUTPUT_HANDLE),err,&worker)) {
         fputs("thin owner: failed starting integrated supervisor\n",stderr);

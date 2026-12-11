@@ -64,7 +64,17 @@ def verify_zip(path):
         return receipt
 
 
-def draft(work, module, pilot, owner):
+def assert_no_fixture(files):
+    parts = {key: value for key,value in files.items() if key in BINARIES}
+    if set(parts) != set(BINARIES):
+        raise ValueError("Production binary inventory is incomplete")
+    for key, value in parts.items():
+        for marker in ("ONLY_CI_HTTP","OBS_LAN_NATIVE_CAPTURE_ONLY","--fixture"):
+            if marker.encode("ascii") in value or marker.encode("utf-16-le") in value:
+                raise ValueError(f"Fixture hook present in normal private binary: {key}")
+
+
+def draft(work, module, pilot, owner, build_record=None):
     if subprocess.call(["git", "diff", "--quiet", "HEAD", "--"], cwd=ROOT):
         raise ValueError("Package must be generated against a clean tracked commit")
     commit = command("git", "rev-parse", "HEAD").decode().strip()
@@ -83,14 +93,22 @@ def draft(work, module, pilot, owner):
         blob = p.read_bytes()
         windows_pe(blob,dll=dll)
         files[name] = blob
+    native_receipt = None
+    if build_record:
+        assert_no_fixture(files)
+        native_receipt = json.loads(build_record.read_text())
+        if native_receipt["mode"] != "private-no-fixture" or not native_receipt["cl"]:
+            raise ValueError("Normal package requires a native no-fixture build receipt")
+    variant = "private" if native_receipt else "test"
     receipt = {
-        "scope": "Private Windows x64 thin test only; never public release",
+        "scope": "Private Windows x64 thin " + variant + " only; never public release",
+        "native_build": native_receipt,
         "project_commit": commit, "project_license": "GPL-3.0-or-later",
         "rustc": rust, "cargo_lock_sha256": sha256(ROOT / "Cargo.lock"),
         "obs_buildspec": json.loads((ROOT / "obs/buildspec.json").read_text()),
         "files": {n: hashlib.sha256(b).hexdigest() for n,b in sorted(files.items())},
     }
-    source = work / "obs-lan-interpreter-windows-x64-test-source.tar.gz"
+    source = work / f"obs-lan-interpreter-windows-x64-{variant}-source.tar.gz"
     with source.open("xb") as stream, gzip.GzipFile(fileobj=stream, mode="wb", mtime=0, filename="") as gz, \
          tarfile.open(fileobj=gz, mode="w|", format=tarfile.PAX_FORMAT) as out:
         with tarfile.open(fileobj=io.BytesIO(command("git", "archive", "--format=tar", commit))) as inp:
@@ -108,7 +126,7 @@ def draft(work, module, pilot, owner):
         write_member(out,"BUILD-RECEIPT.json",(json.dumps(receipt,indent=2,sort_keys=True)+"\n").encode())
     receipt["source"] = {"name":source.name,"sha256":sha256(source)}
     files[BUILD_FILE] = (json.dumps(receipt,indent=2,sort_keys=True)+"\n").encode()
-    package = work / "obs-lan-interpreter-windows-x64-test.zip"
+    package = work / f"obs-lan-interpreter-windows-x64-{variant}.zip"
     with zipfile.ZipFile(package, "x", compression=zipfile.ZIP_DEFLATED) as archive:
         for name, blob in sorted(files.items()):
             record = zipfile.ZipInfo(name)
@@ -126,5 +144,6 @@ if __name__=="__main__":
     parser.add_argument("--module",required=True,type=Path)
     parser.add_argument("--pilot",required=True,type=Path)
     parser.add_argument("--owner",required=True,type=Path)
+    parser.add_argument("--normal-build-receipt", type=Path)
     args=parser.parse_args()
-    draft(args.work,args.module,args.pilot,args.owner)
+    draft(args.work,args.module,args.pilot,args.owner,args.normal_build_receipt)

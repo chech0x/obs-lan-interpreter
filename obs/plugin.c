@@ -493,7 +493,12 @@ static void *capture_create(obs_data_t *config, obs_source_t *source) {
     const char *flag=getenv("OBS_LAN_PILOT");
     bool available=flag && !strcmp(flag,"1");
 #if defined(OBS_LAN_BUNDLED_COMPANION)
-    if (uses_native_pilot() && state->rate==48000 && !getenv("OBS_LAN_NATIVE_CAPTURE_ONLY"))
+#ifdef OBS_LAN_NATIVE_WINDOWS_TEST
+    const bool test_capture_only=getenv("OBS_LAN_NATIVE_CAPTURE_ONLY")!=NULL;
+#else
+    const bool test_capture_only=false;
+#endif
+    if (uses_native_pilot() && state->rate==48000 && !test_capture_only)
         available=start_native_pilot();
 #endif
     if (available && state->rate==48000) {
