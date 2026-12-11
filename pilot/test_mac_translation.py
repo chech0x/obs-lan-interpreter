@@ -10,6 +10,13 @@ from mac_argos import ArgosTextTranslator
 
 
 class ArgosAdmission(unittest.TestCase):
+    def test_default_precision_is_only_full_on_intel_macos(self):
+        from mac_argos import default_compute_type
+        self.assertEqual(default_compute_type("Darwin", "x86_64"), "float32")
+        self.assertEqual(default_compute_type("Darwin", "arm64"), "int8")
+        self.assertEqual(default_compute_type("Windows", "AMD64"), "int8")
+        self.assertEqual(default_compute_type("Linux", "x86_64"), "int8")
+
     def test_silent_failure_never_becomes_speech(self):
         original = "Buenos dias, familia. Estamos probando la radio."
         self.assertTrue(admissible_translation(original, "Good morning, family. We are testing the radio."))
