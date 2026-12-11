@@ -4,8 +4,20 @@ import re
 from pathlib import Path
 
 
+def admissible_translation(source, target):
+    """Keep clearly degenerate autoregressive continuations out of the speech path."""
+    if not target or len(target) > max(120, 4 * len(source) + 24):
+        return False
+    folded = "".join(ch for ch in target.casefold() if ch.isalnum())
+    if not folded:
+        return False
+    # Detect repeated phrases as well as fused subword loops. Do not reject
+    # shorter deliberate repetitions such as "Holy, holy, holy".
+    return re.search(r"(.{4,40})\1{4,}", folded) is None
+
+
 class ArgosTextTranslator:
-    def __init__(self, folder):
+    def __init__(self, folder, *, compute_type="int8", intra_threads=4):
         from ctranslate2 import Translator
         from sacremoses import MosesDetokenizer, MosesPunctNormalizer, MosesTokenizer
         from subword_nmt.apply_bpe import BPE
@@ -18,8 +30,8 @@ class ArgosTextTranslator:
         self.detokenizer = MosesDetokenizer(lang="en")
         with (assets / "bpe.model").open(encoding="utf-8") as source:
             self.bpe = BPE(source)
-        self.translator = Translator(str(assets / "model"), device="cpu", compute_type="int8",
-                                     inter_threads=1, intra_threads=4)
+        self.translator = Translator(str(assets / "model"), device="cpu", compute_type=compute_type,
+                                     inter_threads=1, intra_threads=intra_threads)
         self.prefix = metadata.get("target_prefix", "")
 
     def __call__(self, text):

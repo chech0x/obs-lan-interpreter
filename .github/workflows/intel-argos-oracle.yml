@@ -1,0 +1,18 @@
+name: Scratch Intel Argos decoding oracle
+on:
+  workflow_dispatch:
+  push:
+    branches: [test/interpreter-intel-argos]
+permissions:
+  contents: read
+jobs:
+  exact-native-intel-argos:
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify pinned native Argos decoding before OBS integration
+        shell: bash
+        run: bash pilot/check-intel-argos.sh
