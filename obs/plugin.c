@@ -6,6 +6,8 @@
 #pragma comment(lib,"ws2_32.lib")
 #endif
 #include <obs-module.h>
+#include <util/platform.h>
+#include <time.h>
 #include "capture.h"
 #include <stdatomic.h>
 #include <string.h>
@@ -15,6 +17,9 @@ struct capture_state {
     HANDLE pilot_stop;
     HANDLE pilot_thread;
 #endif
+    obs_source_t *source;
+    float status_elapsed;
+    bool status_active;
     atomic_uint write_pos;
     atomic_uint read_pos;
     uint32_t channels;
@@ -54,7 +59,11 @@ static unsigned __stdcall pilot_sender(void *opaque) {
     WSADATA dll;
     if(WSAStartup(MAKEWORD(2,2),&dll)!=0)return 0;
     struct sockaddr_in addr={0};
-    addr.sin_family=AF_INET; addr.sin_addr.s_addr=htonl(INADDR_LOOPBACK);addr.sin_port=htons(8766);
+    const char *override=getenv("OBS_LAN_PILOT_PCM_PORT");
+    char *end=NULL;
+    unsigned long port=override?strtoul(override,&end,10):8766;
+    if (!port || port>65535 || (override && (end==override || *end))) { WSACleanup(); return 0; }
+    addr.sin_family=AF_INET; addr.sin_addr.s_addr=htonl(INADDR_LOOPBACK);addr.sin_port=htons((unsigned short)port);
     struct lan_block buffer;
     float mono[LAN_CAPTURE_BLOCK];
     while(WaitForSingleObject(q->pilot_stop,0)==WAIT_TIMEOUT) {
@@ -89,8 +98,106 @@ static unsigned __stdcall pilot_sender(void *opaque) {
 #endif
 
 static const char *capture_name(void *type) { (void)type; return "LAN Interpreter Capture (lab)"; }
+
+static void capture_defaults(obs_data_t *settings) {
+    obs_data_set_default_string(settings, "source_language", "es");
+    obs_data_set_default_string(settings, "target_language", "en");
+    obs_data_set_default_string(settings, "whisper_model", "small");
+    obs_data_set_default_string(settings, "keywords", "");
+}
+
+static void capture_update(void *opaque, obs_data_t *settings) {
+    (void)settings;
+#ifdef _WIN32
+    struct capture_state *q = opaque;
+    const char *path = getenv("OBS_LAN_PILOT_SETTINGS");
+    if (!q || !q->pilot_thread || !path || !*path) return;
+    obs_data_t *data = obs_data_create();
+    const char *keys[] = {"source_language", "target_language", "whisper_model", "keywords"};
+    for (size_t i = 0; i < sizeof(keys)/sizeof(*keys); ++i)
+        obs_data_set_string(data, keys[i], obs_data_get_string(settings, keys[i]));
+    if (!obs_data_save_json_safe(data, path, "tmp", NULL))
+        blog(LOG_WARNING, "LAN Interpreter: could not save pilot settings");
+    obs_data_release(data);
+#else
+    (void)opaque;
+#endif
+}
+
+static bool radio_is_active(struct capture_state *q) {
+#ifdef _WIN32
+    const char *path = getenv("OBS_LAN_PILOT_READY");
+    if (!q || !q->pilot_thread || !obs_source_enabled(q->source) || !path || !*path) return false;
+    char *beat = os_quick_read_utf8_file(path);
+    if (!beat) return false;
+    char *end = NULL;
+    long long seen = strtoll(beat, &end, 10);
+    const long long now = (long long)time(NULL);
+    bool fresh = end != beat && *end == '\0' && seen > 0 && seen <= now && now - seen <= 3;
+    bfree(beat);
+    return fresh;
+#else
+    (void)q;
+    return false;
+#endif
+}
+
+static const char *radio_label(bool active) {
+    return active ? "\xF0\x9F\x9F\xA2 Radio activa" : "\xF0\x9F\x94\xB4 Radio inactiva";
+}
+
+static bool refresh_radio(obs_properties_t *props, obs_property_t *button, void *opaque) {
+    (void)props;
+    obs_property_set_description(button, radio_label(radio_is_active(opaque)));
+    return true;
+}
+
+static obs_properties_t *capture_properties(void *opaque) {
+    obs_properties_t *p = obs_properties_create();
+    obs_property_t *src = obs_properties_add_list(p, "source_language", "Idioma de origen",
+        OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
+    obs_property_list_add_string(src, "Espa\xC3\xB1ol", "es");
+    obs_property_list_add_string(src, "English", "en");
+    obs_property_list_add_string(src, "Portugu\xC3\xAAs", "pt");
+    obs_property_list_add_string(src, "Fran\xC3\xA7" "ais", "fr");
+    obs_property_list_add_string(src, "Deutsch", "de");
+    obs_property_list_add_string(src, "Italiano", "it");
+    obs_property_list_add_string(src, "Autom\xC3\xA1tico", "auto");
+    obs_property_t *dst = obs_properties_add_list(p, "target_language", "Idioma de destino",
+        OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
+    obs_property_list_add_string(dst, "English", "en");
+#ifdef _WIN32
+    if (getenv("OBS_LAN_PILOT_ES_VOICE") && getenv("OBS_LAN_PILOT_ES_MODEL"))
+        obs_property_list_add_string(dst, "Espa\xC3\xB1ol", "es");
+#endif
+    obs_property_set_long_description(dst, "English usa Whisper. Otros destinos requieren su traductor y voz local.");
+    obs_property_t *keywords = obs_properties_add_text(p, "keywords", "Palabras clave (separadas por comas)", OBS_TEXT_DEFAULT);
+    obs_property_set_long_description(keywords, "Ejemplo: ENFA, familia, Gracias al Se\xC3\xB1or. Son pistas, no sustituciones.");
+    obs_property_t *model = obs_properties_add_list(p, "whisper_model", "Modelo de Whisper",
+        OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
+    obs_property_list_add_string(model, "Tiny", "tiny");
+    obs_property_list_add_string(model, "Base", "base");
+    obs_property_list_add_string(model, "Small (recomendado)", "small");
+    obs_property_list_add_string(model, "Medium", "medium");
+    obs_property_list_add_string(model, "Large v3", "large-v3");
+    obs_property_t *status = obs_properties_add_button(p, "radio_status",
+        radio_label(radio_is_active(opaque)), refresh_radio);
+    obs_property_set_long_description(status, "Estado del servicio de radio. Pulsa para comprobarlo de nuevo.");
+    return p;
+}
+
+static void capture_tick(void *opaque, float seconds) {
+    struct capture_state *q = opaque;
+    q->status_elapsed += seconds;
+    if (q->status_elapsed < 1.0f) return;
+    q->status_elapsed = 0;
+    bool active = radio_is_active(q);
+    if (active != q->status_active) {
+        q->status_active = active;
+        obs_source_update_properties(q->source);
+    }
+}
 static void *capture_create(obs_data_t *config, obs_source_t *source) {
-    (void)config; (void)source;
     struct obs_audio_info config_audio;
     if (!obs_get_audio_info(&config_audio) || !config_audio.samples_per_sec) return NULL;
     uint32_t channels = (uint32_t)get_audio_channels(config_audio.speakers);
@@ -98,6 +205,7 @@ static void *capture_create(obs_data_t *config, obs_source_t *source) {
     struct capture_state *state = bzalloc(sizeof(*state));
     atomic_init(&state->write_pos, 0);
     atomic_init(&state->read_pos, 0);
+    state->source = source;
     state->channels = channels;
     state->rate = config_audio.samples_per_sec;
 #ifdef _WIN32
@@ -108,6 +216,7 @@ static void *capture_create(obs_data_t *config, obs_source_t *source) {
             state->pilot_thread=(HANDLE)_beginthreadex(NULL,0,pilot_sender,state,0,NULL);
     }
 #endif
+    capture_update(state, config);
     return state;
 }
 static void capture_destroy(void *opaque) {
@@ -154,6 +263,10 @@ static struct obs_source_info capture_filter = {
     .get_name = capture_name,
     .create = capture_create,
     .destroy = capture_destroy,
+    .get_defaults = capture_defaults,
+    .get_properties = capture_properties,
+    .update = capture_update,
+    .video_tick = capture_tick,
     .filter_audio = capture_audio,
 };
 MODULE_EXPORT bool lan_capture_take(obs_source_t *filter, struct lan_block *out) {

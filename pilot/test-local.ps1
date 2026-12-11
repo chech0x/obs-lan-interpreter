@@ -4,6 +4,8 @@ param(
     [Parameter(Mandatory=$true)][string]$PiperVoice
 )
 $ErrorActionPreference='Stop'
+# Use a separate ingress so the live LAN pilot need not stop.
+$env:OBS_LAN_PILOT_PCM_PORT='18766'
 $Fixture=(Resolve-Path -LiteralPath $Fixture).Path
 $PiperPython=(Resolve-Path -LiteralPath $PiperPython).Path
 $PiperVoice=(Resolve-Path -LiteralPath $PiperVoice).Path
@@ -24,6 +26,8 @@ $vs=Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\2022\BuildTools\
 & $vs -Arch amd64 -HostArch amd64 -SkipAutomaticLocation | Out-Null
 Push-Location -LiteralPath $project
 try {
+    & $PiperPython (Join-Path $PSScriptRoot 'test-settings.py')
+    if($LASTEXITCODE -ne 0){throw 'Speech settings tests failed'}
     cargo test --offline
     if($LASTEXITCODE -ne 0){throw 'Rust tests failed'}
     cargo build --offline --release --bin pilot
@@ -40,11 +44,14 @@ $pcm=Join-Path $run 'input.f32'
 $out=Join-Path $run 'stdout.log'
 $err=Join-Path $run 'stderr.log'
 $proc=$null
+$env:OBS_LAN_PILOT_READY=Join-Path $run 'ready'
+$env:OBS_LAN_PILOT_SETTINGS=Join-Path $run 'settings.json'
 try{
     & ffmpeg.exe -nostdin -v error -i $Fixture -ac 1 -ar 48000 -f f32le $pcm
     if($LASTEXITCODE -ne 0){throw 'Fixture conversion failed'}
     $worker=Join-Path $PSScriptRoot 'worker.py'
-    $pilot=Join-Path $project 'target\release\pilot.exe'
+    $target=if($env:CARGO_TARGET_DIR){$env:CARGO_TARGET_DIR}else{Join-Path $project 'target'}
+    $pilot=Join-Path $target 'release\pilot.exe'
     $proc=Start-Process -FilePath $pilot -ArgumentList @('127.0.0.1:8767',('"{0}"' -f $PiperPython),('"{0}"' -f $worker),'--voice',('"{0}"' -f $PiperVoice)) -WorkingDirectory $bin -RedirectStandardOutput $out -RedirectStandardError $err -WindowStyle Hidden -PassThru
     for($i=0;$i -lt 80;$i++){
         Start-Sleep -Milliseconds 250
@@ -52,6 +59,9 @@ try{
         if($proc.HasExited -or (Select-String -LiteralPath $err -SimpleMatch 'Whisper/Piper ready' -Quiet)){break}
     }
     if(!(Select-String -LiteralPath $err -SimpleMatch 'Whisper/Piper ready' -Quiet)){throw 'Worker not ready; see pilot stderr.log'}
+    for($i=0;$i -lt 15 -and !(Test-Path -LiteralPath $env:OBS_LAN_PILOT_READY);$i++){Start-Sleep -Milliseconds 200}
+    $stamp=[long](Get-Content -LiteralPath $env:OBS_LAN_PILOT_READY -Raw)
+    if([Math]::Abs([DateTimeOffset]::UtcNow.ToUnixTimeSeconds()-$stamp) -gt 3){throw 'Radio heartbeat is stale'}
     & $PiperPython (Join-Path $PSScriptRoot 'verify-windows.py') $bin $pcm
     if($LASTEXITCODE -ne 0){throw 'End-to-end pilot test failed'}
 } finally {

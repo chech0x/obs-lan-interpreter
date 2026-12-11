@@ -1,5 +1,5 @@
 use obs_lan_interpreter_core::pilot::{PhraseInput,wav_16k};
-use std::{env,io::{self,BufRead,BufReader,Read,Write},net::{SocketAddr,TcpListener,TcpStream},process::{Command,Stdio},sync::{Arc,Mutex,mpsc},thread,time::{Duration,Instant,SystemTime,UNIX_EPOCH}};
+use std::{env,io::{self,BufRead,BufReader,Read,Write},net::{SocketAddr,TcpListener,TcpStream},process::{Command,Stdio},sync::{Arc,Mutex,mpsc,atomic::{AtomicBool,Ordering}},thread,time::{Duration,Instant,SystemTime,UNIX_EPOCH}};
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
@@ -27,7 +27,7 @@ fn read_audio(mut stream:TcpStream,blocks:&mpsc::SyncSender<Vec<i16>>)->io::Resu
         end_audio(blocks,input.push(&samples));
     }
 }
-fn worker(rx:mpsc::Receiver<Vec<i16>>,pubsub:Broadcast,commands:Vec<String>)->io::Result<()>{
+fn worker(rx:mpsc::Receiver<Vec<i16>>,pubsub:Broadcast,commands:Vec<String>,ready_flag:Arc<AtomicBool>)->io::Result<()>{
     let mut command=Command::new(&commands[0]);
     #[cfg(windows)]
     command.creation_flags(0x08000000); // CREATE_NO_WINDOW for the private pilot adapter.
@@ -38,6 +38,7 @@ fn worker(rx:mpsc::Receiver<Vec<i16>>,pubsub:Broadcast,commands:Vec<String>)->io
         let mut ready=String::new();from.read_line(&mut ready)?;
         if ready.trim()!="READY" {return Err(io::Error::other("local worker unavailable"))}
         eprintln!("pilot: Whisper/Piper ready");
+        ready_flag.store(true,Ordering::Release);
         for phrase in rx{
             let started=Instant::now();
             let wav=wav_16k(&phrase);
@@ -51,6 +52,7 @@ fn worker(rx:mpsc::Receiver<Vec<i16>>,pubsub:Broadcast,commands:Vec<String>)->io
         }
         Ok::<(),io::Error>(())
     })();
+    ready_flag.store(false,Ordering::Release);
     let _=child.kill();let _=child.wait();result
 }
 fn handle(mut c:TcpStream,state:Broadcast,key:Option<Arc<str>>)->io::Result<()>{
@@ -88,15 +90,27 @@ fn main()->io::Result<()>{
     if !addr.ip().is_loopback()&&!key.as_ref().is_some_and(|s|s.len()==32&&s.bytes().all(|b|b.is_ascii_hexdigit())) {
         return Err(io::Error::other("LAN pilot requires OBS_LAN_PILOT_KEY with 32 random hexadecimal characters"));
     }
-    let ingress=TcpListener::bind("127.0.0.1:8766")?;
+    let pcm_port:u16=env::var("OBS_LAN_PILOT_PCM_PORT").unwrap_or_else(|_|"8766".to_string()).parse().map_err(io::Error::other)?;
+    let ingress=TcpListener::bind(("127.0.0.1",pcm_port))?;
     let http=TcpListener::bind(addr)?;
     let seq=SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
     let state=Arc::new(Mutex::new(Last{seq,data:String::new()}));
     let (tx,rx)=mpsc::sync_channel(2);
     let render=state.clone();let command=args[1..].to_vec();
-    thread::spawn(move||{if let Err(e)=worker(rx,render,command){eprintln!("pilot worker: {e}");std::process::exit(2);}});
+    let ready=Arc::new(AtomicBool::new(false));
+    if let Some(path)=env::var_os("OBS_LAN_PILOT_READY") {
+        let flag=ready.clone();
+        thread::spawn(move||loop{
+            if flag.load(Ordering::Acquire) {
+                let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+                let _=std::fs::write(&path,stamp.to_string());
+            }
+            thread::sleep(Duration::from_millis(500));
+        });
+    }
+    thread::spawn(move||{if let Err(e)=worker(rx,render,command,ready){eprintln!("pilot worker: {e}");std::process::exit(2);}});
     thread::spawn(move||{for stream in ingress.incoming().flatten(){if let Err(e)=read_audio(stream,&tx){eprintln!("pilot input: {e}");}}});
-    eprintln!("pilot: local ingress 127.0.0.1:8766, listeners {addr}");
+    eprintln!("pilot: local ingress 127.0.0.1:{pcm_port}, listeners {addr}");
     let permits=Arc::new(std::sync::atomic::AtomicUsize::new(0));
     use std::sync::atomic::Ordering::Relaxed;
     for c in http.incoming().flatten(){

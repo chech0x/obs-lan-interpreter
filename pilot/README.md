@@ -1,12 +1,22 @@
 # Piloto local Windows
-Integración experimental: el filtro nativo envía PCM mono a 48 kHz al companion Rust por TCP loopback 8766 solo con `OBS_LAN_PILOT=1` en OBS. El companion segmenta, usa el contenedor Whisper Small existente y Piper Lessac local, y publica voz por SSE. Sin cambios en la salida original de OBS. El filtro se recompila para esta prueba; los paquetes publicados todavía no incluyen el piloto.
+Integraci�n experimental: el filtro nativo env�a PCM mono a 48 kHz al companion Rust por TCP loopback 8766 solo con `OBS_LAN_PILOT=1` en OBS. El companion segmenta, usa el contenedor Whisper existente y Piper Lessac local, y publica voz por SSE. Sin cambios en la salida original de OBS. El filtro se recompila para esta prueba; los paquetes publicados todav�a no incluyen el piloto.
 
-- El adaptador de laboratorio requiere Windows, WSL, el contenedor `local-whisper-ui` con Whisper Small, Python con Piper, el modelo inglés y FFmpeg. No es una dependencia de la futura distribución; el arranque, empaquetado y cierre coordinados, los perfiles de captura y WebRTC quedan pendientes.
+- El adaptador de laboratorio requiere Windows, WSL, el contenedor `local-whisper-ui` con Whisper multilingüe, Python con Piper, el modelo ingl�s y FFmpeg. No es una dependencia de la futura distribuci�n; el arranque, empaquetado y cierre coordinados, los perfiles de captura y WebRTC quedan pendientes.
 - `cargo run --bin pilot -- 127.0.0.1:8767 RUTA_PYTHON pilot/worker.py --voice MODELO_ONNX`.
 - Al usar una IP LAN (solo red de confianza), configurar `OBS_LAN_PILOT_KEY` con 32 caracteres hexadecimales aleatorios y abrir la URL con `?key=VALOR`. El piloto usa HTTP local sin cifrado. Un solo proceso puede poseer la entrada fija de loopback; no ejecuta un servicio en el arranque del sistema. Cerrar el piloto al terminar.
-- El filtro sigue pasando el audio aunque el servicio no esté disponible y no lo arranca por su cuenta en esta versión. El nivel de detección por energía y el remuestreo sencillo se usan solo en el laboratorio.
+- El filtro sigue pasando el audio aunque el servicio no est� disponible y no lo arranca por su cuenta en esta versi�n. El nivel de detecci�n por energ�a y el remuestreo sencillo se usan solo en el laboratorio.
 
-## Verificacion integrada
+## Propiedades del filtro y radio
+
+En **Mic/Aux → Filtros → LAN Interpreter Capture (lab)** se eligen el idioma de origen, el destino, el tamaño de Whisper y las palabras clave (por ejemplo, `ENFA, familia`). Las palabras son pistas de reconocimiento, no sustituciones. El destino predeterminado es inglés; usa la traducción nativa de Whisper y Piper Lessac. Tiny, Base, Small, Medium y Large v3 son multilingües. Cambiar de modelo aplica desde el siguiente segmento; la primera carga puede descargar pesos. Turbo no traduce.
+
+Para usar las propiedades en el piloto Windows, inicia OBS y el servidor con las mismas rutas absolutas privadas para `OBS_LAN_PILOT_SETTINGS` (JSON de configuración) y `OBS_LAN_PILOT_READY` (latido local), en una carpeta escribible. Usa una sola instancia y un solo filtro. El indicador verde requiere filtro habilitado y latido reciente del servidor con Whisper/Piper inicializado. No comprueba el firewall del oyente ni la calidad de una traducción; puedes pulsarlo para refrescarlo.
+
+Español como destino se habilita si ambos procesos heredan `OBS_LAN_PILOT_ES_VOICE` (ONNX de Piper para español con su JSON lateral) y `OBS_LAN_PILOT_ES_MODEL` (modelo multilingüe ya instalado en Ollama local, por ejemplo `llama3.1:8b`). Para orígenes no ingleses el piloto usa inglés como idioma intermedio; no hay fallback a la nube. La escucha y ambas transcripciones permanecen en la radio de la LAN; el original se muestra como texto, no como pista.
+
+La radio muestra **Traducción** y **Original** en dos paneles de alto contraste. Los botones **A− / A+** cambian el tamaño de ambos textos y lo recuerdan en cada navegador.
+
+## Verificación integrada
 
 Con Rust en PATH y los insumos del entorno anterior, ejecuta en Windows:
 

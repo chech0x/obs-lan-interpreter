@@ -2,6 +2,7 @@
 #include <util/platform.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 static const float *expected;
 static size_t expected_count;
 static bool passed;
@@ -23,6 +24,19 @@ int main(int argc,char **argv){
     obs_source_t *src=obs_source_create("pilot_fixture","Fixture",NULL,NULL);
     obs_source_t *filter=obs_source_create("lan_interpreter_capture","Capture",NULL,NULL);
     if(!src||!filter)return 4;
+    if(getenv("OBS_LAN_PILOT_READY")){
+        obs_properties_t *props=obs_source_properties(filter);
+        obs_property_t *status=props?obs_properties_get(props,"radio_status"):NULL;
+        bool active=status && strstr(obs_property_description(status),"Radio activa");
+        if(props)obs_properties_destroy(props);
+        if(!active)return 11;
+        printf("OBS radio status: active\n");
+    }
+    if(getenv("OBS_LAN_PILOT_SETTINGS")){
+        obs_data_t *config=obs_source_get_settings(filter);
+        obs_data_set_string(config,"keywords","ENFA, familia");
+        obs_source_update(filter,config);obs_data_release(config);
+    }
     obs_source_filter_add(src,filter);obs_source_add_audio_capture_callback(src,verify,NULL);
     uint64_t now=os_gettime_ns(),nframes=0;
     unsigned differences=0;
