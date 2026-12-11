@@ -5,9 +5,18 @@ import unittest
 from pathlib import Path
 from worker import settings
 from mac_translation import translate
+from mac_argos import ArgosTextTranslator
 
 
 class TranslationTests(unittest.TestCase):
+    def test_argos_keeps_every_sentence_in_order(self):
+        def synthetic(sentence):
+            return {"Buenos dias, familia.": "Good morning, family.", "Esto es una prueba.": "This is a test."}[sentence]
+        translator = ArgosTextTranslator.__new__(ArgosTextTranslator)
+        translator.translate_sentence = synthetic
+        self.assertEqual(translator("Buenos dias, familia. Esto es una prueba."),
+                         "Good morning, family. This is a test.")
+
     def test_argos_only_decodes_source_once(self):
         calls = []
         def decode(translated):

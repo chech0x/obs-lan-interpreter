@@ -13,7 +13,8 @@ import certifi
 
 VERSION = "1.9"
 ARCHIVE = "translate-es_en-1_9.argosmodel"
-URL = "https://argos-net.com/v1/" + ARCHIVE
+URLS = ("https://data.argosopentech.com/argospm/v1/" + ARCHIVE,
+        "https://argos-net.com/v1/" + ARCHIVE)
 SHA256 = "c54df2b62fceaf54a3ce5d97db6bf56efd7940063329f6778f4212d2acb370d4"
 SIZE = 285208831
 PREFIX = "translate-es_en-1_9/"
@@ -53,16 +54,23 @@ def install(root, cache):
         print(f"Downloading Argos es-en ({SIZE//1_000_000} MB)", flush=True)
         with tempfile.TemporaryDirectory(dir=cache) as tmp:
             pending = Path(tmp) / "download"
-            with pending.open("wb") as out, urlopen(URL, timeout=60, context=tls) as response:
-                count = 0
-                while block := response.read(1024 * 1024):
-                    count += len(block)
-                    if count > SIZE:
-                        raise ValueError("Invalid Argos download size")
-                    out.write(block)
-            if not verify_archive(pending):
-                raise ValueError("Invalid Argos model checksum")
-            pending.replace(archive)
+            for url in URLS:
+                try:
+                    with pending.open("wb") as out, urlopen(url, timeout=60, context=tls) as response:
+                        count = 0
+                        while block := response.read(1024 * 1024):
+                            count += len(block)
+                            if count > SIZE:
+                                raise ValueError("Invalid Argos download size")
+                            out.write(block)
+                    if not verify_archive(pending):
+                        raise ValueError("Invalid Argos model checksum")
+                    pending.replace(archive)
+                    break
+                except (OSError, ValueError) as exc:
+                    print(f"Argos mirror {url.split('/')[2]} failed: {exc}", flush=True)
+            else:
+                raise RuntimeError("No official Argos mirror supplied the verified model")
     with tempfile.TemporaryDirectory(dir=root) as tmp:
         staging = Path(tmp) / dest.name
         with ZipFile(archive) as package:

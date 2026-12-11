@@ -1,5 +1,6 @@
 """Argos es-en 1.9 with local CTranslate2, without Stanza, Torch or downloads."""
 import json
+import re
 from pathlib import Path
 
 
@@ -24,6 +25,10 @@ class ArgosTextTranslator:
     def __call__(self, text):
         if not isinstance(text, str) or not 0 < len(text) <= 2000:
             raise ValueError("Invalid Argos source text")
+        sentences = re.split(r"(?<=[.!?\u2026])\s+(?=[A-Z\u00c1\u00c9\u00cd\u00d3\u00da\u00dc\u00d1\u00bf\u00a1])", text)
+        return " ".join(self.translate_sentence(sentence) for sentence in sentences)
+
+    def translate_sentence(self, text):
         tokens = self.bpe.segment_tokens(self.tokenizer.tokenize(self.normalizer.normalize(text)))
         result = self.translator.translate_batch(
             [tokens], target_prefix=[[self.prefix]] if self.prefix else None,
