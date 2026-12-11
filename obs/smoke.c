@@ -1,0 +1,82 @@
+#include <obs.h>
+#include "capture.h"
+#include <util/platform.h>
+#include <windows.h>
+#include <stdio.h>
+
+typedef bool (*take_fn)(obs_source_t *, struct lan_block *);
+static int seen;
+static float passthrough;
+static void observe(void *opaque, obs_source_t *source, const struct audio_data *a, bool muted) {
+    (void)opaque; (void)source;
+    if (!muted && a->frames && a->data[0]) {
+        seen++;
+        passthrough = ((const float *)a->data[0])[0];
+    }
+}
+static const char *test_name(void *x) { (void)x; return "Synthetic 48k stereo"; }
+static void *test_create(obs_data_t *d, obs_source_t *s) { (void)d; return s; }
+static void test_destroy(void *x) { (void)x; }
+static struct obs_source_info input_info = {
+    .id = "lan_interpreter_test_input",
+    .type = OBS_SOURCE_TYPE_INPUT,
+    .output_flags = OBS_SOURCE_AUDIO,
+    .get_name = test_name,
+    .create = test_create,
+    .destroy = test_destroy,
+};
+int main(void) {
+    struct obs_audio_info audio = {48000, SPEAKERS_STEREO};
+    if (!obs_startup("en-US", NULL, NULL) || !obs_reset_audio(&audio)) return 2;
+    obs_module_t *module = NULL;
+    if (obs_open_module(&module, "./lan-capture.dll", ".") != 0 || !obs_init_module(module)) return 3;
+    HMODULE dll = GetModuleHandleW(L"lan-capture.dll");
+    if (!dll) return 4;
+    take_fn take = (take_fn)GetProcAddress(dll, "lan_capture_take");
+    if (!take) return 4;
+    obs_register_source(&input_info);
+    obs_source_t *source = obs_source_create("lan_interpreter_test_input", "Source", NULL, NULL);
+    obs_source_t *filter = obs_source_create("lan_interpreter_capture", "Filter", NULL, NULL);
+    if (!source || !filter) return 5;
+    obs_source_filter_add(source, filter);
+    obs_source_add_audio_capture_callback(source, observe, NULL);
+    float left[480], right[480];
+    for (size_t i = 0; i < 480; i++) { left[i] = 0.125f; right[i] = -0.25f; }
+    struct obs_source_audio frame = {
+        .data = {(const uint8_t *)left, (const uint8_t *)right},
+        .frames = 480, .speakers = SPEAKERS_STEREO,
+        .format = AUDIO_FORMAT_FLOAT_PLANAR, .samples_per_sec = 48000,
+        .timestamp = os_gettime_ns(),
+    };
+    obs_source_output_audio(source, &frame);
+    struct lan_block block = {0};
+    bool recorded = take(filter, &block);
+    bool samples_ok = recorded && block.frames == 480 && block.channels == 2 && block.rate == 48000 &&
+        block.pcm[0][0] == 0.125f && block.pcm[1][479] == -0.25f;
+    for (unsigned i = 0; samples_ok && i < block.frames; i++)
+        samples_ok = block.pcm[0][i] == left[i] && block.pcm[1][i] == right[i];
+    samples_ok = samples_ok && block.timestamp != 0;
+    bool original_ok = seen == 1 && passthrough == 0.125f;
+    bool drained = !take(filter, &block);
+    /* With a stalled reader the queue must stay bounded and all original frames pass. */
+    for (unsigned i = 0; i < 16; i++) {
+        frame.timestamp += 10000000;
+        obs_source_output_audio(source, &frame);
+    }
+    unsigned count = 0;
+    while (count <= 16 && take(filter, &block)) count++;
+    bool bounded = count == LAN_CAPTURE_SLOTS && seen == 17;
+    frame.timestamp += 10000000;
+    obs_source_output_audio(source, &frame);
+    bool resumed = take(filter, &block) && block.frames == 480 &&
+        block.pcm[0][0] == 0.125f && seen == 18;
+    printf("capture=%d samples=%d original=%d drained=%d queued=%u passthrough_blocks=%d\n",
+           recorded, samples_ok, original_ok, drained, count, seen);
+    printf("resumed=%d\n", resumed);
+    obs_source_remove_audio_capture_callback(source, observe, NULL);
+    obs_source_filter_remove(source, filter);
+    obs_source_release(filter);
+    obs_source_release(source);
+    obs_shutdown();
+    return (samples_ok && original_ok && drained && bounded && resumed) ? 0 : 10;
+}
