@@ -26,7 +26,8 @@ python="$scratch/runtime/python/bin/python3.12"
 lipo "$python" -verify_arch arm64
 # Resolve transitive wheels on native CI, record the exact wheels and install offline.
 # This is a test input, not a release dependency lock.
-specs=(-r pilot/mac-requirements.txt certifi==2026.11.20)
+grep -v '^imageio-ffmpeg==' pilot/mac-requirements.txt > "$scratch/native-requirements.txt"
+specs=(-r "$scratch/native-requirements.txt" certifi==2026.11.20)
 if [[ "${OBS_LAN_CI_NATIVE_ARGOS:-0}" == 1 ]]; then
     specs+=(-r pilot/mac-argos-requirements.txt)
 fi
@@ -50,10 +51,10 @@ runtime="$scratch/moved runtime"
 python="$runtime/python/bin/python3.12"
 "$python" -E -s -B - "$runtime" "$scratch/voice-cache" <<'PY'
 from pathlib import Path
-import io, platform, sys, wave, subprocess
+import io, platform, sys, wave, importlib.util
 from piper_tts import PiperVoice
 from pywhispercpp.model import Model
-import imageio_ffmpeg, qrcode, webrtcvad
+import qrcode, webrtcvad
 assert platform.machine() == "arm64" and sys.version_info[:3] == (3, 12, 16)
 root = Path(sys.argv[1]).resolve()
 assert Path(sys.prefix).resolve().is_relative_to(root)
@@ -66,14 +67,15 @@ with wave.open(buffer, "wb") as audio:
     PiperVoice.load(voice).synthesize_wav("Local interpreter test.", audio)
 with wave.open(io.BytesIO(buffer.getvalue())) as audio:
     assert audio.getnframes() > 0 and audio.getnchannels() == 1
-ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
-assert Path(ffmpeg).resolve().is_relative_to(root)
-subprocess.run([ffmpeg, "-nostdin", "-v", "error", "-f", "wav", "-i", "pipe:0", "-f", "null", "-"],
-               input=buffer.getvalue(), check=True, timeout=20)
+assert importlib.util.find_spec("imageio_ffmpeg") is None
+from wav_packet import wav_packet
+assert wav_packet(buffer.getvalue())["codec"] == "pcm-wav"
 print("Relocated private CPython and LJSpeech synthesis OK")
 PY
 "$python" -E -s -B pilot/test_native_start.py
 "$python" -E -s -B pilot/test_native_voice.py
+"$python" -E -s -B pilot/test_wav_packet.py
+node pilot/test-playback-queue.cjs
 "$python" -E -s -B pilot/test_native_argos.py
 "$python" -E -s -B pilot/test_apple_watchdog.py
 "$python" -E -s -B pilot/check_apple_watchdog.py "$runtime/pilot"

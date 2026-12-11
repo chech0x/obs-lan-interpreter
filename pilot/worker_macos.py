@@ -11,7 +11,6 @@ import sys
 import wave
 from pathlib import Path
 
-import imageio_ffmpeg
 import numpy as np
 from piper_tts import PiperVoice
 from pywhispercpp.model import Model
@@ -22,6 +21,7 @@ from mac_assets import FILES, fetch_one
 from mac_model_state import Coordinator, publish_to
 from mac_translation import translate
 from native_argos import ready_for_worker
+from wav_packet import PcmWavLimitError, wav_packet
 from speech_gate import speech_fraction, has_speech, boilerplate
 
 MODELS = ("base", "small", "small-q5_1", "medium-q5_0", "large-v3-q5_0")
@@ -70,7 +70,11 @@ def main():
             from mac_argos import ArgosTextTranslator
             argos = ArgosTextTranslator(argos_assets)
         return argos(original)
-    ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+    wav_output = os.environ.get("OBS_LAN_MAC_PCM_WAV") == "1"
+    ffmpeg = None
+    if not wav_output:
+        import imageio_ffmpeg
+        ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
     stop = threading.Event()
     threading.Thread(target=coordinator.run, args=(stop,), daemon=True,
                      name="whisper-models").start()
@@ -117,13 +121,21 @@ def main():
             output = io.BytesIO()
             with wave.open(output, "wb") as dst:
                 voice.synthesize_wav(translated, dst)
-            mp3 = subprocess.run([ffmpeg, "-nostdin", "-v", "error", "-i", "pipe:0",
-                                  "-c:a", "libmp3lame", "-b:a", "64k", "-f", "mp3", "pipe:1"],
-                                 input=output.getvalue(), capture_output=True, check=True, timeout=10).stdout
-            if not mp3:
-                raise ValueError("empty synthesized audio")
+            raw_audio = output.getvalue()
+            if wav_output:
+                clip = wav_packet(raw_audio)
+            else:
+                mp3 = subprocess.run([ffmpeg, "-nostdin", "-v", "error", "-i", "pipe:0",
+                                      "-c:a", "libmp3lame", "-b:a", "64k", "-f", "mp3", "pipe:1"],
+                                     input=raw_audio, capture_output=True, check=True, timeout=10).stdout
+                if not mp3:
+                    raise ValueError("empty synthesized audio")
+                clip = {"mp3": base64.b64encode(mp3).decode("ascii")}
             print(json.dumps(dict(es=original, en=translated, source_lang=c["source"] if c["source"] != "auto" else "und",
-                                  target_lang="en", translation_engine=engine, mp3=base64.b64encode(mp3).decode("ascii"))), flush=True)
+                                  target_lang="en", translation_engine=engine, **clip)), flush=True)
+        except PcmWavLimitError as exc:
+            print(f"mac speech worker: skipped entire translated phrase: {exc}", file=sys.stderr, flush=True)
+            print(json.dumps({"error": type(exc).__name__}), flush=True)
         except Exception as exc:
             print(f"mac speech worker: {type(exc).__name__}", file=sys.stderr, flush=True)
             print(json.dumps({"error": type(exc).__name__}), flush=True)

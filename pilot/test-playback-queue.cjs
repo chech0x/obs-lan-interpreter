@@ -31,7 +31,9 @@ const packet = (i, text) => ({lastEventId:String(i),data:JSON.stringify({mp3:Buf
 (async()=>{
   await get('play').click();
   stream.audio(packet(1,'First complete sentence'));
-  stream.audio(packet(2,'Second complete sentence'));
+  stream.audio({lastEventId:'96',data:JSON.stringify({codec:'pcm-wav',audio:'A'.repeat(640064),en:'too large',es:'too large'})});
+  stream.audio({lastEventId:'97',data:JSON.stringify({codec:'unknown',audio:'AAAA',en:'unknown',es:'unknown'})});
+  stream.audio({lastEventId:'2',data:JSON.stringify({codec:'pcm-wav',audio:'Ag==',en:'Second complete sentence',es:'original 2'})});
   stream.audio(packet(2,'Duplicate'));
   await flush();
   assert.deepEqual(started.map(x=>x.buffer.id),['unlock',1]);

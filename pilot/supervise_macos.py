@@ -71,9 +71,11 @@ class ProbePolicy:
 
 
 def run(directory, host, ip, key, argos, pilot, python, worker, models, voice,
-        owner_gone, launch, check, stop, write_qr, show_qr, delay, *, policy=ProbePolicy(), argos_dynamic=False):
+        owner_gone, launch, check, stop, write_qr, show_qr, delay, *, policy=ProbePolicy(), argos_dynamic=False, pcm_wav=False):
     links = urls(ip, host, PORT, key)
     env = configuration(directory, key, argos)
+    if pcm_wav:
+        env["OBS_LAN_MAC_PCM_WAV"] = "1"
     if argos_dynamic and argos is not None:
         env["OBS_LAN_MAC_ARGOS_READY"] = str(directory / "argos-ready")
     args = [pilot, f"{ip}:{links.port}", python, worker,
@@ -269,7 +271,7 @@ def live(args):
                 Path(__file__).with_name("worker_macos.py"), models,
                 voice, stop.is_set, launch, local_transport_check,
                 stop_child, lambda url, path: qrcode.make(url).save(path), open_image, stop.wait,
-                argos_dynamic=True)
+                argos_dynamic=True, pcm_wav=True)
         finally:
             stop.set()
             if monitor is not None:

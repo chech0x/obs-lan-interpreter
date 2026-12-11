@@ -88,7 +88,7 @@ if [[ -n "$native_payload" ]]; then
     # Build input must be a vetted relocatable runtime, not a venv pointing at a system Python.
     ditto "$native_payload" "$native"
     mkdir -p "$native/scripts"
-    cp pilot/{worker_macos.py,worker.py,settings_contract.py,speech_gate.py,mac_assets.py,mac_translation.py,mac_argos.py,argos_assets.py,mac_model_state.py,supervise_macos.py,native_voice.py,native_argos.py,MACOS-NOTICES.md} "$native/scripts/"
+    cp pilot/{worker_macos.py,worker.py,settings_contract.py,speech_gate.py,mac_assets.py,mac_translation.py,mac_argos.py,argos_assets.py,mac_model_state.py,supervise_macos.py,native_voice.py,native_argos.py,wav_packet.py,MACOS-NOTICES.md} "$native/scripts/"
     [[ -x "$native/python/bin/python3.12" && -x "$native/pilot" ]]
     lipo "$native/python/bin/python3.12" -verify_arch arm64
     lipo "$native/pilot" -verify_arch arm64
@@ -112,8 +112,8 @@ assert Path(sys.prefix).resolve().is_relative_to(root / "python")
 sys.path.insert(0, str(root / "scripts"))
 from piper_tts import PiperVoice
 from pywhispercpp.model import Model
-import imageio_ffmpeg, qrcode, webrtcvad
-assert Path(imageio_ffmpeg.get_ffmpeg_exe()).resolve().is_relative_to(root)
+import importlib.util, qrcode, webrtcvad
+assert importlib.util.find_spec('imageio_ffmpeg') is None
 from native_voice import checked_voice
 if sys.argv[2] == "1":
     assert not any((root / leaf).exists() for leaf in ("voice", "models", "argos"))

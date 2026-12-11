@@ -7,11 +7,18 @@ const PAGE: &str=include_str!("../../pilot/index.html");
 struct Last{seq:u64,data:String}
 type Broadcast=Arc<Mutex<Last>>;
 type ModelStatus=Arc<Mutex<String>>;
+const MAX_WORKER_LINE: usize = 700_000;
+
+fn verify_audio_marker(line: &str) -> bool {
+    line.contains("\"mp3\":") ||
+        (line.contains("\"codec\": \"pcm-wav\"") && line.contains("\"audio\":"))
+}
 
 fn read_worker_line(from:&mut impl BufRead,status:&ModelStatus)->io::Result<String>{
     loop {
         let mut line=String::new();
-        if from.read_line(&mut line)?==0 {return Err(io::Error::other("local worker disconnected"))}
+        if from.take(MAX_WORKER_LINE as u64).read_line(&mut line)?==0 {return Err(io::Error::other("local worker disconnected"))}
+        if !line.ends_with('\n'){return Err(io::Error::other("incomplete audio frame or worker response exceeds byte budget"))}
         let Some(event)=line.trim().strip_prefix("MODEL ") else{return Ok(line)};
         let Some((state,name))=event.split_once(' ') else{continue};
         if matches!(state,"loading"|"ready"|"error") &&
@@ -60,7 +67,7 @@ fn worker(rx:mpsc::Receiver<Vec<i16>>,pubsub:Broadcast,commands:Vec<String>,read
             to.write_all(&(wav.len() as u32).to_le_bytes())?;
             to.write_all(&wav)?;to.flush()?;
             let data=read_worker_line(&mut from,&model_status)?;
-            if !data.contains("\"mp3\":"){continue}
+            if !verify_audio_marker(&data){continue}
             let mut last=pubsub.lock().unwrap();last.seq+=1;last.data=data.trim().to_string();
             eprintln!("pilot: published segment {}, worker {:.2}s", last.seq,started.elapsed().as_secs_f64());
         }
@@ -157,6 +164,18 @@ fn main()->io::Result<()>{
 #[cfg(test)]
 mod model_protocol {
     use super::*;
+    #[test]
+    fn handles_wav_and_legacy_mp3_but_caps_worker_frames() {
+        assert!(verify_audio_marker(r#"{"mp3":"AQID"}"#));
+        assert!(verify_audio_marker(r#"{"codec": "pcm-wav", "audio": "AQID"}"#));
+        assert!(!verify_audio_marker(r#"{"codec": "unknown", "audio": "AQID"}"#));
+        let status = Arc::new(Mutex::new(String::new()));
+        let mut frame = vec![b'X'; MAX_WORKER_LINE + 10];
+        frame.push(b'\n');
+        let mut wire = io::Cursor::new(frame);
+        assert!(read_worker_line(&mut wire, &status).is_err());
+        assert_eq!(wire.position(), MAX_WORKER_LINE as u64);
+    }
     #[test]
     fn reports_whisper_confirmation_not_just_selection() {
         let state=Arc::new(Mutex::new(String::new()));

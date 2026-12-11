@@ -88,6 +88,11 @@ for(const [i,h] of lengths.entries()){const bar=document.createElement('i');bar.
 let feed=null,ctx=null,current=null,session=0,received=0,lastSeq=0;
 let pending=[], decoding=false;
 const MAX_PENDING=6;
+const MAX_ENCODED_AUDIO=640060;  // complete WAV, mono PCM16, <=24 kHz, <=10 s
+function audioField(packet){
+  const clip=packet.codec==='pcm-wav'?packet.audio:(packet.codec===undefined?packet.mp3:null);
+  return typeof clip==='string'&&clip.length>0&&clip.length<=MAX_ENCODED_AUDIO?clip:null;
+}
 function state(label,mode=''){$state.textContent=label;radio.classList.toggle('active',mode==='active');radio.classList.toggle('loading',mode==='loading');}
 function closeStream(mode){
   ++session;feed?.close();feed=null;pending=[];decoding=false;
@@ -103,7 +108,7 @@ async function playNext(run,audio){
   if(!packet){state('En vivo · esperando paquete','loading');return;}
   decoding=true;
   try{
-    const bytes=Uint8Array.from(atob(packet.mp3),c=>c.charCodeAt(0));
+    const bytes=Uint8Array.from(atob(audioField(packet)),c=>c.charCodeAt(0));
     const clip=await audio.decodeAudioData(bytes.buffer);
     if(session!==run)return;
     const source=audio.createBufferSource();
@@ -144,8 +149,9 @@ play.addEventListener('click',async ()=>{
   feed.addEventListener('audio',e=>{
     if(session!==run)return;
     try{
+      if(typeof e.data!=='string'||e.data.length>700000)return;
       const packet=JSON.parse(e.data); const seq=Number(e.lastEventId);
-      if(!Number.isSafeInteger(seq)||seq<=lastSeq||typeof packet.mp3!=='string'||
+      if(!Number.isSafeInteger(seq)||seq<=lastSeq||!audioField(packet)||
           typeof packet.en!=='string'||typeof packet.es!=='string')return;
       lastSeq=seq;
       // Keep the active phrase intact. Bound backlog instead of playing stale clips indefinitely.
