@@ -180,4 +180,3 @@ def exercise(exe, pkg_plugin, scratch, voice, weights):
 
 if __name__ == "__main__":
     exercise(*map(Path, sys.argv[1:]))
-
