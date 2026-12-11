@@ -197,6 +197,9 @@ static void capture_defaults(obs_data_t *settings) {
     obs_data_set_default_string(settings, "whisper_model", "small");
 #endif
     obs_data_set_default_string(settings, "keywords", "");
+#ifdef __APPLE__
+    obs_data_set_default_string(settings, "translation_engine", "whisper");
+#endif
 }
 
 static void capture_update(void *opaque, obs_data_t *settings) {
@@ -206,7 +209,11 @@ static void capture_update(void *opaque, obs_data_t *settings) {
     const char *path = getenv("OBS_LAN_PILOT_SETTINGS");
     if (!pilot_started(q) || !path || !*path) return;
     obs_data_t *data = obs_data_create();
-    const char *keys[] = {"source_language", "target_language", "whisper_model", "keywords"};
+    const char *keys[] = {"source_language", "target_language", "whisper_model", "keywords"
+#ifdef __APPLE__
+        , "translation_engine"
+#endif
+    };
     for (size_t i = 0; i < sizeof(keys)/sizeof(*keys); ++i)
         obs_data_set_string(data, keys[i], obs_data_get_string(settings, keys[i]));
     if (!obs_data_save_json_safe(data, path, "tmp", NULL))
@@ -290,6 +297,12 @@ static obs_properties_t *capture_properties(void *opaque) {
     obs_property_list_add_string(model, "Small (recomendado)", "small");
     obs_property_list_add_string(model, "Medium", "medium");
     obs_property_list_add_string(model, "Large v3", "large-v3");
+#endif
+#ifdef __APPLE__
+    obs_property_t *engine = obs_properties_add_list(p, "translation_engine", "Motor de traducci\xC3\xB3n",
+        OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
+    obs_property_list_add_string(engine, "Whisper (desde audio)", "whisper");
+    if (getenv("OBS_LAN_MAC_ARGOS")) obs_property_list_add_string(engine, "Argos (texto ES -> EN)", "argos");
 #endif
     obs_property_t *status = obs_properties_add_button(p, "radio_status",
         radio_label(radio_is_active(opaque)), refresh_radio);

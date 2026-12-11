@@ -32,6 +32,8 @@ int main(int argc,char **argv){
     obs_data_t *defaults=obs_data_create();
     const char *model_override=getenv("OBS_LAN_FIXTURE_MODEL");
     if (model_override) obs_data_set_string(defaults,"whisper_model",model_override);
+    const char *engine_override=getenv("OBS_LAN_FIXTURE_ENGINE");
+    if (engine_override) obs_data_set_string(defaults,"translation_engine",engine_override);
     obs_source_t *filter=obs_source_create("lan_interpreter_capture","Capture",defaults,NULL);
     obs_data_release(defaults);
     if(!src||!filter)return 4;
@@ -39,6 +41,13 @@ int main(int argc,char **argv){
         obs_properties_t *props=obs_source_properties(filter);
         obs_property_t *status=props?obs_properties_get(props,"radio_status"):NULL;
         bool active=status && strstr(obs_property_description(status),"Radio activa");
+        if (engine_override && !strcmp(engine_override,"argos")) {
+            obs_property_t *engine=props?obs_properties_get(props,"translation_engine"):NULL;
+            bool argos=false;
+            for (size_t i=0;engine && i<obs_property_list_item_count(engine);++i)
+                if (!strcmp(obs_property_list_item_string(engine,i),"argos")) argos=true;
+            if (!argos) { if(props)obs_properties_destroy(props); return 12; }
+        }
         if(props)obs_properties_destroy(props);
         if(!active)return 11;
         printf("OBS radio status: active\n");

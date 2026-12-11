@@ -1,0 +1,51 @@
+"""CI tests for the offline Mac translation strategy (stdlib only)."""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from worker import settings
+from mac_translation import translate
+
+
+class TranslationTests(unittest.TestCase):
+    def test_argos_only_decodes_source_once(self):
+        calls = []
+        def decode(translated):
+            calls.append(("whisper", translated))
+            return "Buenos días, familia", 0.93
+        def argos(text):
+            calls.append(("argos", text))
+            return "Good morning, family"
+        self.assertEqual(translate("argos", "es", decode, argos, lambda *_: False),
+                         ("Buenos días, familia", "Good morning, family"))
+        self.assertEqual(calls, [("whisper", False), ("argos", "Buenos días, familia")])
+
+    def test_whisper_remains_default_and_does_not_load_argos(self):
+        calls = []
+        def decode(translated):
+            calls.append(translated)
+            return ("Good morning" if translated else "Buenos días"), 0.8
+        self.assertEqual(translate("whisper", "es", decode, None, lambda *_: False),
+                         ("Buenos días", "Good morning"))
+        self.assertEqual(calls, [False, True])
+
+    def test_boilerplate_is_rejected_before_argos(self):
+        self.assertIsNone(translate("argos", "es", lambda _: ("Subtítulos por la comunidad", 0.4),
+                                    None, lambda *_: True))
+
+    def test_missing_argos_never_silently_switches_engines(self):
+        with self.assertRaisesRegex(RuntimeError, "Argos"):
+            translate("argos", "es", lambda _: ("Hola", 0.9), None, lambda *_: False)
+
+    def test_settings_accept_explicit_pair_and_reject_others(self):
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder, "settings.json")
+            file.write_text(json.dumps(dict(translation_engine="argos")), encoding="utf-8")
+            self.assertEqual(settings(file, "")["translation_engine"], "argos")
+            file.write_text(json.dumps(dict(translation_engine="argos", source_language="auto")), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Argos"):
+                settings(file, "")
+
+
+if __name__ == "__main__":
+    unittest.main()

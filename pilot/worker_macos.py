@@ -16,6 +16,7 @@ from piper_tts import PiperVoice
 from pywhispercpp.model import Model
 
 from worker import read_exact, settings
+from mac_translation import translate
 from speech_gate import speech_fraction, has_speech, boilerplate
 
 MODELS = ("base", "small", "small-q5_1", "medium-q5_0", "large-v3-q5_0")
@@ -60,6 +61,16 @@ def main():
         say_status("ready", name)
         return model
     voice = PiperVoice.load(args.voice)
+    argos_assets = os.environ.get("OBS_LAN_MAC_ARGOS")
+    argos = None
+    def run_argos(original):
+        nonlocal argos
+        if argos is None:
+            if not argos_assets:
+                raise RuntimeError("Argos model is not installed")
+            from mac_argos import ArgosTextTranslator
+            argos = ArgosTextTranslator(argos_assets)
+        return argos(original)
     ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
     loaded = config()["model"]
     model = load(loaded)
@@ -89,14 +100,15 @@ def main():
                 segments = model.transcribe(audio, translate=translate, extract_probability=True, **common)
                 probability = max((s.probability for s in segments if np.isfinite(s.probability)), default=0.)
                 return " ".join(seg.text for seg in segments).strip(), probability
-            original, source_probability = decode(False)
-            if not original or boilerplate(original, fraction, source_probability):
+            engine = c.get("translation_engine", "whisper")
+            if engine == "whisper":
+                argos = None  # Release Argos weights when returning to Whisper.
+            pair = translate(engine, c["source"], decode, run_argos,
+                             lambda text, confidence: boilerplate(text, fraction, confidence))
+            if not pair:
                 print("{}", flush=True)
                 continue
-            translated, probability = (original, source_probability) if c["source"] == "en" else decode(True)
-            if not any(ch.isalpha() for ch in translated) or boilerplate(translated, fraction, probability):
-                print("{}", flush=True)
-                continue
+            original, translated = pair
             output = io.BytesIO()
             with wave.open(output, "wb") as dst:
                 voice.synthesize_wav(translated, dst)
@@ -106,8 +118,9 @@ def main():
             if not mp3:
                 raise ValueError("empty synthesized audio")
             print(json.dumps(dict(es=original, en=translated, source_lang=c["source"] if c["source"] != "auto" else "und",
-                                  target_lang="en", mp3=base64.b64encode(mp3).decode("ascii"))), flush=True)
+                                  target_lang="en", translation_engine=engine, mp3=base64.b64encode(mp3).decode("ascii"))), flush=True)
         except Exception as exc:
+            print(f"mac speech worker: {type(exc).__name__}", file=sys.stderr, flush=True)
             print(json.dumps({"error": type(exc).__name__}), flush=True)
 
 

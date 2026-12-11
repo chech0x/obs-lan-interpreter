@@ -1,0 +1,101 @@
+"""Install and verify the pinned public Argos es->en package for the Mac pilot."""
+import argparse
+import hashlib
+import json
+import shutil
+import ssl
+import tempfile
+from pathlib import Path
+from urllib.request import urlopen
+from zipfile import ZipFile
+
+import certifi
+
+VERSION = "1.9"
+ARCHIVE = "translate-es_en-1_9.argosmodel"
+URL = "https://argos-net.com/v1/" + ARCHIVE
+SHA256 = "c54df2b62fceaf54a3ce5d97db6bf56efd7940063329f6778f4212d2acb370d4"
+SIZE = 285208831
+PREFIX = "translate-es_en-1_9/"
+FILES = {"bpe.model": 362679, "metadata.json": 161, "model/shared_vocabulary.json": 864016,
+         "model/model.bin": 314139617, "model/config.json": 221}
+MANIFEST = "archive.sha256"
+
+
+def verify_archive(archive):
+    if not archive.is_file() or archive.stat().st_size != SIZE:
+        return False
+    with archive.open("rb") as src:
+        return hashlib.file_digest(src, "sha256").hexdigest() == SHA256
+
+
+def ready(path):
+    if not all((path / name).is_file() and (path / name).stat().st_size == n for name, n in FILES.items()):
+        return False
+    try:
+        metadata = json.loads((path / "metadata.json").read_text(encoding="utf-8"))
+        return ((path / MANIFEST).read_text(encoding="ascii").strip() == SHA256 and
+                (metadata.get("from_code"), metadata.get("to_code"), metadata.get("package_version"))
+                == ("es", "en", VERSION))
+    except (OSError, ValueError):
+        return False
+
+
+def install(root, cache):
+    root.mkdir(parents=True, exist_ok=True)
+    cache.mkdir(parents=True, exist_ok=True)
+    dest = root / "argos-es-en-1.9"
+    if ready(dest):
+        return dest
+    archive = cache / ARCHIVE
+    if not verify_archive(archive):
+        tls = ssl.create_default_context(cafile=certifi.where())
+        print(f"Downloading Argos es-en ({SIZE//1_000_000} MB)", flush=True)
+        with tempfile.TemporaryDirectory(dir=cache) as tmp:
+            pending = Path(tmp) / "download"
+            with pending.open("wb") as out, urlopen(URL, timeout=60, context=tls) as response:
+                count = 0
+                while block := response.read(1024 * 1024):
+                    count += len(block)
+                    if count > SIZE:
+                        raise ValueError("Invalid Argos download size")
+                    out.write(block)
+            if not verify_archive(pending):
+                raise ValueError("Invalid Argos model checksum")
+            pending.replace(archive)
+    with tempfile.TemporaryDirectory(dir=root) as tmp:
+        staging = Path(tmp) / dest.name
+        with ZipFile(archive) as package:
+            for name, size in FILES.items():
+                entry = package.getinfo(PREFIX + name)
+                if entry.file_size != size:
+                    raise ValueError("Invalid Argos model member")
+                out = staging / name
+                out.parent.mkdir(parents=True, exist_ok=True)
+                with package.open(entry) as src, out.open("wb") as target:
+                    shutil.copyfileobj(src, target)
+        (staging / MANIFEST).write_text(SHA256 + "\n", encoding="ascii")
+        if not ready(staging):
+            raise ValueError("Invalid Argos model metadata")
+        # Repair only our own known files, without removing unrelated files.
+        dest.mkdir(exist_ok=True)
+        for name in (*FILES, MANIFEST):
+            path = dest / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            (staging / name).replace(path)
+    return dest
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("--cache", type=Path)
+    parser.add_argument("--check", action="store_true")
+    args = parser.parse_args()
+    model_root = args.directory / "argos-es-en-1.9"
+    if args.check:
+        if not ready(model_root):
+            parser.exit(1, "Argos assets missing or unreadable\n")
+    else:
+        model_root = install(args.directory, args.cache or args.directory)
+    print(model_root)

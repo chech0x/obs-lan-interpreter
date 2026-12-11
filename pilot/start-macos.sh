@@ -14,6 +14,11 @@ plugin="$HOME/Library/Application Support/obs-studio/plugins/obs-lan-interpreter
 if pgrep -ix OBS >/dev/null; then echo "Cierra OBS antes de iniciar el piloto y vuelve a correr este comando."; exit 2; fi
 "$py" "$root/mac_assets.py" "$models" --check --base-only
 export OBS_LAN_MAC_MODEL_DIR="$models"
+unset OBS_LAN_MAC_ARGOS
+if argos="$("$py" "$root/argos_assets.py" "$models" --check 2>/dev/null)"; then
+    "$py" -c 'import ctranslate2, sacremoses, subword_nmt'
+    export OBS_LAN_MAC_ARGOS="$argos"
+fi
 ip="${OBS_LAN_RADIO_IP:-}"
 if [[ -z "$ip" ]]; then
     iface="$(/sbin/route -n get default 2>/dev/null | awk '/interface:/ {print $2; exit}')"

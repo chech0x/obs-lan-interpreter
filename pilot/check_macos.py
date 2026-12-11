@@ -12,7 +12,8 @@ import urllib.error
 import urllib.request
 
 exe, pcm, plugin, resources, ffmpeg = sys.argv[1:]
-base = "http://127.0.0.1:18765"
+base = "http://127.0.0.1:" + os.environ.get("OBS_LAN_FIXTURE_HTTP_PORT", "18765")
+engine = os.environ.get("OBS_LAN_FIXTURE_ENGINE", "whisper")
 key = "?key=" + os.environ["OBS_LAN_PILOT_KEY"]
 http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 try:
@@ -27,7 +28,7 @@ with http.open(base + "/stream" + key, timeout=18) as stream:
     # If either turns into a speech packet, the content assertions below fail.
     silent = bytes(48000*4)
     tone = b"".join(struct.pack("<f",.045*math.sin(2*math.pi*120*i/48000)) for i in range(48000))
-    with socket.create_connection(("127.0.0.1",18766),timeout=5) as noise:
+    with socket.create_connection(("127.0.0.1",int(os.environ["OBS_LAN_PILOT_PCM_PORT"])),timeout=5) as noise:
         noise.sendall(silent + tone + silent)
     time.sleep(.4)
     with subprocess.Popen([exe,pcm,plugin,resources], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -39,6 +40,7 @@ with http.open(base + "/stream" + key, timeout=18) as stream:
             if line.startswith(b"data: "):
                 packet = json.loads(line[6:])
                 assert packet["source_lang"] == "es" and packet["target_lang"] == "en"
+                assert packet["translation_engine"] == engine, "Wrong translation engine"
                 english, source = packet["en"].lower(), packet["es"].lower()
                 assert any(word in english for word in ("morning","family","test","testing")), "Unexpected English translation"
                 assert any(word in source for word in (("días","familia","prueba"))), "Unexpected Spanish transcription"
@@ -50,4 +52,4 @@ with http.open(base + "/stream" + key, timeout=18) as stream:
             raise AssertionError("No translated audio packet received")
         log,_ = obs.communicate(timeout=20)
         assert obs.returncode == 0 and "0 mismatched block(s)" in log, log[-2500:]
-print("Verified native Apple Silicon audio capture, real Spanish-to-English speech, Piper MP3 and SSE; no audio from synthetic silence/noise.")
+print(f"Verified native Apple Silicon audio capture, {engine} ES->EN, Piper MP3 and SSE; no audio from synthetic silence/noise.")

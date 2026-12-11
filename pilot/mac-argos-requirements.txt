@@ -1,0 +1,3 @@
+ctranslate2==4.9.2
+sacremoses==0.1.1
+subword-nmt==0.3.8
