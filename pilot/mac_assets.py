@@ -2,9 +2,12 @@
 import argparse
 import hashlib
 import os
+import ssl
 import tempfile
 from pathlib import Path
 from urllib.request import urlopen
+
+import certifi
 
 ROOT = "https://huggingface.co/"
 WHISPER = ROOT + "ggerganov/whisper.cpp/resolve/main/"
@@ -29,6 +32,7 @@ def matches(path, expected, size):
 
 def fetch(dest, names, offline):
     dest.mkdir(parents=True, exist_ok=True)
+    tls = ssl.create_default_context(cafile=certifi.where())
     for name in names:
         root, expected, size = FILES[name]
         path = dest / name
@@ -41,7 +45,7 @@ def fetch(dest, names, offline):
         try:
             with tempfile.NamedTemporaryFile(dir=dest, delete=False) as out:
                 tmp = Path(out.name)
-                with urlopen(root + name, timeout=45) as response:
+                with urlopen(root + name, timeout=45, context=tls) as response:
                     count = 0
                     while block := response.read(1024 * 1024):
                         count += len(block)

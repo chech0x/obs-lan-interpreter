@@ -6,6 +6,7 @@ umask 077
 state="${OBS_LAN_MAC_STATE:-$HOME/Library/Application Support/OBS LAN Interpreter}"
 py="${OBS_LAN_MAC_PYTHON:-}"
 if [[ -z "$py" && -x /opt/homebrew/bin/python3.12 ]]; then py=/opt/homebrew/bin/python3.12; fi
+if [[ -z "$py" && -x /Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12 ]]; then py=/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12; fi
 if [[ -z "$py" ]]; then py="$(command -v python3.12 || true)"; fi
 [[ -n "$py" ]] || { echo "Instala Python 3.12 ARM64 desde python.org, o usa brew install python@3.12 si ya tienes Homebrew."; exit 2; }
 "$py" -c 'import platform,sys; assert platform.machine()=="arm64" and sys.version_info[:2]==(3,12)'

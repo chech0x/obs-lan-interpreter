@@ -4,7 +4,7 @@ Traduce español → inglés, con Whisper y Piper **en el Mac**, y reproduce en 
 
 ## Antes de la sesión
 
-1. Usa **OBS Studio 33.1.0-beta1** ARM64 y **Python 3.12 ARM64** ([Python.org](https://www.python.org/downloads/macos/)); el piloto se valida contra esa versión de libOBS. Si ya usas Homebrew nativo, puedes instalar Python con `brew install python@3.12`.
+1. Usa **macOS 14 Sonoma o posterior**, **OBS Studio 33.1.0-beta1** ARM64 y **Python 3.12 ARM64** ([Python.org](https://www.python.org/downloads/macos/)); el piloto se valida contra esa versión de libOBS. Si ya usas Homebrew nativo, puedes instalar Python con `brew install python@3.12`.
 2. Baja el artefacto Apple Silicon desde GitHub Actions. Compara la suma SHA-256 del zip con el archivo `.sha256`. Descomprime el zip interior y conserva los archivos juntos.
 3. Cierra OBS e instala el `.pkg` desde Finder para tu usuario. Es un piloto no notarizado: si Gatekeeper pregunta, revisa el origen y usa la excepción individual de Privacidad y seguridad si está disponible; no desactives Gatekeeper globalmente.
 4. Ejecuta `Preparar.command` (o `bash Preparar.command` desde Terminal en esa carpeta). Descarga Python wheels y los modelos Base, Small y Piper. Hazlo antes del evento; después el flujo trabaja offline. Los modelos no se guardan en el zip.

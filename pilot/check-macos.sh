@@ -20,7 +20,7 @@ py="$tmp/venv/bin/python"
 "$py" -m pip install --only-binary=:all: --disable-pip-version-check -r pilot/mac-requirements.txt
 "$py" pilot/mac_assets.py "$HOME/.cache/obs-lan-interpreter-ci" --base-only
 models="$HOME/.cache/obs-lan-interpreter-ci"
-clang -std=c11 -arch arm64 -O2 -I"$includes" -I"$sdk" pilot/feed-obs.c "$libobs" \
+clang -std=c11 -arch arm64 -O2 -I"$includes" -I"$sdk" -Iobs pilot/feed-obs.c "$libobs" \
     "-Wl,-rpath,$frameworks" -o "$tmp/feed"
 ffmpeg="$("$py" -c 'import imageio_ffmpeg;print(imageio_ffmpeg.get_ffmpeg_exe())')"
 "$ffmpeg" -nostdin -v error -i pilot/fixtures/synthetic-es.wav -ar 48000 -ac 1 -f f32le "$tmp/input.f32"
