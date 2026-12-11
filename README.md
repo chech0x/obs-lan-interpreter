@@ -1,4 +1,8 @@
-# Intérprete LAN para OBS
+![OBS LAN Interpreter: interpretación de voz por la red local](docs/images/banner.png)
+
+# OBS LAN Interpreter
+
+<img src="docs/images/avatar.png" alt="Icono de OBS LAN Interpreter" width="104" align="right">
 
 Prototipo local de traducción simultánea. El filtro copia audio de una fuente de OBS sin modificar la salida original. La radio de traducción no se emite por OBS. Diseño, hitos y límites en SPEC.md.
 
