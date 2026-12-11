@@ -22,11 +22,16 @@ verify_tar_paths "$scratch/archive-catalog"
 /usr/bin/tar -xzf "$scratch/$file" -C "$scratch"
 py="$scratch/python/bin/python3.12"
 lipo "$py" -verify_arch x86_64
-read -r sha file url < <(/usr/bin/awk '$2 ~ /^certifi-/ {print $0; exit}' "$lock")
-[[ "$file" == certifi-*.whl ]]
-download "$sha" "$file" "$url"
-printf './%s --hash=sha256:%s\n' "$file" "$sha" >"$scratch/certifi.lock"
+# Complete non-extra Darwin dependencies of the optional overlay:
+# CTranslate2 imports NumPy; Sacremoses and subword-nmt import tqdm.
+# certifi is needed by hash-pinned HTTPS acquisition itself.
+for dependency in certifi numpy tqdm; do
+    read -r sha file url < <(/usr/bin/awk -v prefix="$dependency-" 'index($2, prefix)==1 {print $0; exit}' "$lock")
+    [[ "$file" == "$dependency"-*.whl ]]
+    download "$sha" "$file" "$url"
+    printf './%s --hash=sha256:%s\n' "$file" "$sha"
+done >"$scratch/oracle-base.lock"
 (cd "$scratch"; "$py" -E -s -B -m pip --isolated install --no-index --no-deps \
-    --require-hashes -r certifi.lock)
+    --require-hashes -r oracle-base.lock)
 mkdir "$scratch/home" "$scratch/oracle"
 HOME="$scratch/home" "$py" -E -s -B pilot/intel_argos_oracle.py "$scratch/oracle"
