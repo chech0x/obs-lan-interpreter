@@ -73,7 +73,8 @@ def read_exact(stream,n):
         data.extend(chunk)
     return bytes(data)
 
-def settings(path, default_hint, spanish=False):
+def settings(path, default_hint, spanish=False,
+             models=("tiny", "base", "small", "medium", "large-v3")):
     values = dict(source_language="es", target_language="en", whisper_model="small", keywords=default_hint)
     if path:
         try:
@@ -87,7 +88,7 @@ def settings(path, default_hint, spanish=False):
         raise ValueError("unsupported source language")
     if target not in ({"en", "es"} if spanish else {"en"}):
         raise ValueError("unsupported destination")
-    if model not in {"tiny", "base", "small", "medium", "large-v3"}:
+    if model not in models:
         raise ValueError("unsupported Whisper model")
     terms = list(dict.fromkeys(k.strip()[:80] for k in values["keywords"][:2000].split(",") if k.strip()))
     hint = ", ".join(terms[:24])

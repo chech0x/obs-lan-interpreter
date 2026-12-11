@@ -21,6 +21,7 @@
 #include "capture.h"
 #include <stdatomic.h>
 #include <string.h>
+#include <stdio.h>
 
 struct capture_state {
 #ifdef _WIN32
@@ -190,7 +191,11 @@ static const char *capture_name(void *type) { (void)type; return "LAN Interprete
 static void capture_defaults(obs_data_t *settings) {
     obs_data_set_default_string(settings, "source_language", "es");
     obs_data_set_default_string(settings, "target_language", "en");
+#if defined(__APPLE__)
+    obs_data_set_default_string(settings, "whisper_model", "base");
+#else
     obs_data_set_default_string(settings, "whisper_model", "small");
+#endif
     obs_data_set_default_string(settings, "keywords", "");
 }
 
@@ -240,6 +245,15 @@ static bool refresh_radio(obs_properties_t *props, obs_property_t *button, void 
     return true;
 }
 
+#ifdef __APPLE__
+static bool installed_model(const char *name) {
+    const char *root=getenv("OBS_LAN_MAC_MODEL_DIR");
+    if (!root || !*root) return false;
+    char filename[4096];
+    int len=snprintf(filename,sizeof(filename),"%s/ggml-%s.bin",root,name);
+    return len>0 && (size_t)len<sizeof(filename) && os_file_exists(filename);
+}
+#endif
 static obs_properties_t *capture_properties(void *opaque) {
     obs_properties_t *p = obs_properties_create();
     obs_property_t *src = obs_properties_add_list(p, "source_language", "Idioma de origen",
@@ -267,8 +281,13 @@ static obs_properties_t *capture_properties(void *opaque) {
     obs_property_list_add_string(model, "Tiny", "tiny");
 #endif
     obs_property_list_add_string(model, "Base", "base");
+#ifdef __APPLE__
+    if (installed_model("small-q5_1")) obs_property_list_add_string(model, "Small Q5", "small-q5_1");
+    if (installed_model("small")) obs_property_list_add_string(model, "Small", "small");
+    if (installed_model("medium-q5_0")) obs_property_list_add_string(model, "Medium Q5 (experimental)", "medium-q5_0");
+    if (installed_model("large-v3-q5_0")) obs_property_list_add_string(model, "Large v3 Q5 (experimental)", "large-v3-q5_0");
+#elif defined(_WIN32)
     obs_property_list_add_string(model, "Small (recomendado)", "small");
-#ifdef _WIN32
     obs_property_list_add_string(model, "Medium", "medium");
     obs_property_list_add_string(model, "Large v3", "large-v3");
 #endif

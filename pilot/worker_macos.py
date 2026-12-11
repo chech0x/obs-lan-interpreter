@@ -16,6 +16,9 @@ from piper_tts import PiperVoice
 from pywhispercpp.model import Model
 
 from worker import read_exact, settings
+from speech_gate import speech_fraction, has_speech, boilerplate
+
+MODELS = ("base", "small", "small-q5_1", "medium-q5_0", "large-v3-q5_0")
 
 
 def say_status(phase, name):
@@ -26,22 +29,20 @@ def pcm(wav):
     with wave.open(io.BytesIO(wav)) as source:
         if (source.getnchannels(), source.getsampwidth(), source.getframerate()) != (1, 2, 16000):
             raise ValueError("expected WAV PCM16 mono at 16 kHz")
-        return np.frombuffer(source.readframes(source.getnframes()), dtype="<i2").astype(np.float32) / 32768
+        return source.readframes(source.getnframes())
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--models", required=True, type=Path)
     parser.add_argument("--voice", required=True, type=Path)
-    parser.add_argument("--default-model", choices=("base", "small"), default="small")
+    parser.add_argument("--default-model", choices=MODELS, default="base")
     args = parser.parse_args()
     path = os.environ.get("OBS_LAN_PILOT_SETTINGS")
     def config():
-        c = settings(path, "")
+        c = settings(path, "", models=MODELS)
         if not path or not Path(path).exists():
             c["model"] = args.default_model
-        if c["model"] not in {"base", "small"}:
-            raise ValueError("the Mac pilot supports Base and Small")
         return c
     def load(name):
         say_status("loading", name)
@@ -72,17 +73,28 @@ def main():
             raise EOFError("missing WAV")
         try:
             c = config()
+            pcm_bytes = pcm(data)
+            frames, fraction = speech_fraction(pcm_bytes)
+            if not has_speech(frames, fraction):
+                print("{}", flush=True)
+                continue
             if c["model"] != loaded:
-                other = load(c["model"])
-                model, loaded = other, c["model"]
-            audio = pcm(data)
+                model, loaded = None, None  # Never retain two models on an 8 GB Mac.
+                model = load(c["model"])
+                loaded = c["model"]
+            audio = np.frombuffer(pcm_bytes, dtype="<i2").astype(np.float32) / 32768
             common = dict(language=c["source"], initial_prompt=c["hint"],
                           no_context=True, no_timestamps=True, suppress_nst=True)
             def decode(translate):
-                return " ".join(seg.text for seg in model.transcribe(audio, translate=translate, **common)).strip()
-            original = decode(False)
-            translated = original if c["source"] == "en" else decode(True) if original else ""
-            if not any(ch.isalpha() for ch in translated):
+                segments = model.transcribe(audio, translate=translate, extract_probability=True, **common)
+                probability = max((s.probability for s in segments if np.isfinite(s.probability)), default=0.)
+                return " ".join(seg.text for seg in segments).strip(), probability
+            original, source_probability = decode(False)
+            if not original or boilerplate(original, fraction, source_probability):
+                print("{}", flush=True)
+                continue
+            translated, probability = (original, source_probability) if c["source"] == "en" else decode(True)
+            if not any(ch.isalpha() for ch in translated) or boilerplate(translated, fraction, probability):
                 print("{}", flush=True)
                 continue
             output = io.BytesIO()

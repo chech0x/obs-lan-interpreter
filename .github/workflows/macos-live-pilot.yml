@@ -51,7 +51,7 @@ jobs:
           stage="$RUNNER_TEMP/$name"
           mkdir -p "$stage" handoff
           cp dist/obs-lan-interpreter-v0.0.1-macos-arm64.pkg "$stage/"
-          cp pilot/{worker_macos.py,worker.py,mac_assets.py,mac-requirements.txt,MACOS.md} "$stage/"
+          cp pilot/{worker_macos.py,worker.py,speech_gate.py,mac_assets.py,mac-requirements.txt,MACOS.md} "$stage/"
           install -m 755 target/release/pilot "$stage/pilot"
           codesign --force --sign - "$stage/pilot"
           codesign --verify --strict "$stage/pilot"

@@ -4,3 +4,4 @@ imageio-ffmpeg==0.6.0
 qrcode[pil]==8.2
 numpy==2.5.5
 onnxruntime==1.32.0
+webrtcvad-wheels==2.0.14.post1

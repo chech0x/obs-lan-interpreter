@@ -15,6 +15,9 @@ PIPER = ROOT + "rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/"
 FILES = {
     "ggml-base.bin": (WHISPER, "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe", 147951465),
     "ggml-small.bin": (WHISPER, "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b", 487601967),
+    "ggml-small-q5_1.bin": (WHISPER, "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb", 190085487),
+    "ggml-medium-q5_0.bin": (WHISPER, "19fea4b380c3a618ec4723c3eef2eb785ffba0d0538cf43f8f235e7b3b34220f", 539212467),
+    "ggml-large-v3-q5_0.bin": (WHISPER, "d75795ecff3f83b5faa89d1900604ad8c780abd5739fae406de19f23ecd98ad1", 1081140203),
     "en_US-lessac-medium.onnx": (PIPER, "5efe09e69902187827af646e1a6e9d269dee769f9877d17b16b1b46eeaaf019f", 63201294),
     "en_US-lessac-medium.onnx.json": (PIPER, "c67cea2c9a7a6501d89f7b2cdff411bc49e54a28", 4885),
 }
@@ -65,5 +68,17 @@ if __name__ == "__main__":
     parser.add_argument("directory", type=Path)
     parser.add_argument("--base-only", action="store_true")
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--with-small", action="store_true")
+    parser.add_argument("--with-medium", action="store_true")
+    parser.add_argument("--with-large", action="store_true")
     args = parser.parse_args()
-    fetch(args.directory, [f for f in FILES if not (args.base_only and f == "ggml-small.bin")], args.check)
+    names = ["ggml-base.bin", "en_US-lessac-medium.onnx", "en_US-lessac-medium.onnx.json"]
+    if not args.base_only:
+        names.append("ggml-small-q5_1.bin")
+    if args.with_small:
+        names.append("ggml-small.bin")
+    if args.with_medium:
+        names.append("ggml-medium-q5_0.bin")
+    if args.with_large:
+        names.append("ggml-large-v3-q5_0.bin")
+    fetch(args.directory, names, args.check)

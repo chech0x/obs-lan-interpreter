@@ -1,8 +1,11 @@
 """CI: actual Mac libOBS -> local Whisper and Piper -> browser SSE."""
 import base64
 import json
+import math
 import os
 import subprocess
+import socket
+import struct
 import sys
 import time
 import urllib.error
@@ -20,6 +23,13 @@ else:
     raise AssertionError("unauthenticated radio was exposed")
 assert json.load(http.open(base + "/model" + key, timeout=5)) == {"state":"ready","model":"base"}
 with http.open(base + "/stream" + key, timeout=18) as stream:
+    # Exercise silence and a synthetic noisy room before the actual OBS fixture.
+    # If either turns into a speech packet, the content assertions below fail.
+    silent = bytes(48000*4)
+    tone = b"".join(struct.pack("<f",.045*math.sin(2*math.pi*120*i/48000)) for i in range(48000))
+    with socket.create_connection(("127.0.0.1",18766),timeout=5) as noise:
+        noise.sendall(silent + tone + silent)
+    time.sleep(.4)
     with subprocess.Popen([exe,pcm,plugin,resources], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                           text=True, env={**os.environ,"OBS_LAN_FIXTURE_MODEL":"base"}) as obs:
         deadline = time.monotonic() + 45
@@ -40,4 +50,4 @@ with http.open(base + "/stream" + key, timeout=18) as stream:
             raise AssertionError("No translated audio packet received")
         log,_ = obs.communicate(timeout=20)
         assert obs.returncode == 0 and "0 mismatched block(s)" in log, log[-2500:]
-print("Verified native Apple Silicon audio capture, real Spanish-to-English speech, Piper MP3 and SSE.")
+print("Verified native Apple Silicon audio capture, real Spanish-to-English speech, Piper MP3 and SSE; no audio from synthetic silence/noise.")

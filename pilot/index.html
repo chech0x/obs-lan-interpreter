@@ -66,7 +66,7 @@ function setCaption(id,label,language,value){
   $(id).textContent=value;
   $(id==='en'?'targetLabel':'sourceLabel').textContent=label+(languageName[language]?' · '+languageName[language]:'');
 }
-const modelNames={tiny:'Tiny',base:'Base',small:'Small',medium:'Medium','large-v3':'Large v3'};
+const modelNames={tiny:'Tiny',base:'Base',small:'Small',medium:'Medium','large-v3':'Large v3','small-q5_1':'Small Q5','medium-q5_0':'Medium Q5','large-v3-q5_0':'Large v3 Q5'};
 async function getModelStatus(){
   let label='Whisper: estado no disponible';
   try{

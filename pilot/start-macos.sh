@@ -12,7 +12,8 @@ plugin="$HOME/Library/Application Support/obs-studio/plugins/obs-lan-interpreter
 [[ -x "$py" ]] || { echo "Ejecuta Preparar.command primero."; exit 2; }
 [[ -x "$obs" && -d "$plugin" && -x "$root/pilot" ]] || { echo "Instala OBS y abre el PKG del piloto primero."; exit 2; }
 if pgrep -ix OBS >/dev/null; then echo "Cierra OBS antes de iniciar el piloto y vuelve a correr este comando."; exit 2; fi
-"$py" "$root/mac_assets.py" "$models" --check
+"$py" "$root/mac_assets.py" "$models" --check --base-only
+export OBS_LAN_MAC_MODEL_DIR="$models"
 ip="${OBS_LAN_RADIO_IP:-}"
 if [[ -z "$ip" ]]; then
     iface="$(/sbin/route -n get default 2>/dev/null | awk '/interface:/ {print $2; exit}')"

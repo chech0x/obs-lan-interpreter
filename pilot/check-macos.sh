@@ -18,6 +18,7 @@ trap cleanup EXIT
 python3.12 -m venv "$tmp/venv"
 py="$tmp/venv/bin/python"
 "$py" -m pip install --only-binary=:all: --disable-pip-version-check -r pilot/mac-requirements.txt
+"$py" pilot/test_speech_gate.py
 "$py" pilot/mac_assets.py "$HOME/.cache/obs-lan-interpreter-ci" --base-only
 models="$HOME/.cache/obs-lan-interpreter-ci"
 clang -std=c11 -arch arm64 -O2 -I"$includes" -I"$sdk" -Iobs pilot/feed-obs.c "$libobs" \
