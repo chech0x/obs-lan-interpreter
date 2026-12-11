@@ -61,6 +61,10 @@ int main(int argc, char **argv) {
         obs_property_get_type(obs_properties_get(properties, "whisper_model")) == OBS_PROPERTY_LIST &&
         obs_property_get_type(obs_properties_get(properties, "keywords")) == OBS_PROPERTY_TEXT &&
         obs_property_get_type(obs_properties_get(properties, "radio_status")) == OBS_PROPERTY_BUTTON &&
+        obs_property_list_item_count(obs_properties_get(properties, "fixed_lan_access")) == 3 &&
+        obs_property_get_type(obs_properties_get(properties, "copy_original_caption")) == OBS_PROPERTY_BUTTON &&
+        obs_property_get_type(obs_properties_get(properties, "copy_translated_caption")) == OBS_PROPERTY_BUTTON &&
+        !strcmp(obs_data_get_string(settings, "fixed_lan_access"), "radio-overlays") &&
         strstr(obs_property_description(obs_properties_get(properties, "radio_status")), "inactiva") &&
         !strcmp(obs_data_get_string(settings, "source_language"), "es") &&
         !strcmp(obs_data_get_string(settings, "target_language"), "en") &&

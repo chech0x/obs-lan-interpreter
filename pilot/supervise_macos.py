@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 import urllib.request
+import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -36,6 +37,21 @@ def urls(ip, host, port, key):
         raise ValueError("Invalid radio port or key")
     return Links(port, f"http://{host}.local:{port}/?key={key}", f"http://{ip}:{port}/?key={key}")
 
+
+def write_caption_links(directory, listener):
+    """Only the OBS-run private directory gets the authenticated link."""
+    origin, separator, query = listener.partition("/?key=")
+    if not separator or not re.fullmatch(r"[0-9a-f]{32}", query):
+        raise ValueError("Invalid local listener link")
+    location = urllib.parse.urlsplit(origin)
+    ipaddress.IPv4Address(location.hostname)
+    if location.scheme != "http" or location.username or location.password or not location.port or location.path:
+        raise ValueError("Invalid local listener origin")
+    temporary = directory / "settings.json.captions.new"
+    fd = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as target:
+        json.dump({"origin": origin, "query": "key=" + query}, target)
+    temporary.replace(directory / "settings.json.captions")
 
 def configuration(private, key, argos):
     env = dict(os.environ)
@@ -122,6 +138,8 @@ def run(directory, host, ip, key, argos, pilot, python, worker, models, voice,
                         bonjour = launch([DNS, "-R", "OBS LAN Interpreter", "_http._tcp", "local",
                                           str(links.port), "path=/"], {}, "bonjour.log")
                     write_qr(links.ip, directory / "qr.png")
+                    with contextlib.suppress(OSError, ValueError):
+                        write_caption_links(directory, links.ip)
                     session_established = True
                 status(directory, "ready")
                 failed = stable = 0
@@ -162,6 +180,8 @@ def run(directory, host, ip, key, argos, pilot, python, worker, models, voice,
                 retire()
             finally:
                 (directory / "qr.png").unlink(missing_ok=True)
+                (directory / "settings.json.captions").unlink(missing_ok=True)
+                (directory / "settings.json.captions.new").unlink(missing_ok=True)
                 status(directory, "stopped" if owner_gone() else "unavailable")
 
 
