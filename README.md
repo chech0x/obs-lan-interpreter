@@ -11,5 +11,5 @@ Prototipo local de traducción simultánea. El filtro copia audio de una fuente 
 ## Pruebas
 
 - Con Rust estable: `cargo test --offline`.
-- En Windows x64, con Visual Studio 2022 Build Tools para C++ y OBS 33.1.0-beta1 en la ruta estándar: `pwsh -NoProfile -File .\obs\test-windows.ps1`.
+- En Windows x64, con Visual Studio 2022 Build Tools para C++ y OBS 33.1.0-beta1 en la ruta estándar: `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\obs\test-windows.ps1`.
 - La prueba nativa usa una copia de las bibliotecas de OBS bajo `.obs-lab`; no escribe en OBS ni en sus escenas o perfiles. Si faltan los encabezados, los descarga del release oficial y comprueba su SHA-256.
