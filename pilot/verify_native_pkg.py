@@ -55,4 +55,3 @@ def verify(expanded, version):
 
 if __name__ == "__main__":
     print(verify(Path(sys.argv[1]), sys.argv[2]))
-
