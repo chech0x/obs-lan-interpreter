@@ -21,7 +21,7 @@ Los paquetes de captura se preparan para **OBS Studio 33.1.0-beta1** en la arqui
 ### Mac Apple Silicon (M1, M2 y posteriores)
 
 1. Usa **macOS 14 o posterior**, **OBS Studio 33.1.0-beta1 ARM64** y **Python 3.12 ARM64**.
-2. Descarga el [artefacto del piloto Apple Silicon](https://github.com/chech0x/obs-lan-interpreter/actions/runs/48849132778/artifacts/16558441327), verifica el SHA-256 y descomprime el ZIP. Mantén juntos el PKG y los archivos `.command`.
+2. Descarga el ZIP del piloto Apple Silicon en [Releases](https://github.com/chech0x/obs-lan-interpreter/releases) cuando esté publicado o en el [artefacto de CI del piloto](https://github.com/chech0x/obs-lan-interpreter/actions/runs/48849132778/artifacts/16558441327). Verifica el SHA-256 y descomprime el ZIP. Mantén juntos el PKG y los archivos `.command`.
 3. Cierra OBS e instala el PKG. **El instalador no descarga modelos.** Ejecuta `Preparar.command` para instalar las dependencias del piloto y la voz Piper. Si quieres probar Argos, ejecuta también `Preparar-Argos.command` con Internet.
 4. Abre `Iniciar.command`: inicia la radio y abre OBS. Permite micrófono y acceso a la red local si macOS lo solicita. El piloto no está notarizado; si macOS lo bloquea, sigue la excepción individual de **Privacidad y seguridad** solo después de verificar el archivo. No desactives Gatekeeper.
 

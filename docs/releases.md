@@ -17,22 +17,18 @@ Esta matriz valida el plugin de captura actualmente implementado con las bibliot
 
 Para preparar una versión exacta sin publicar, usa `workflow_dispatch` con el campo `version`, o sube el candidato a una rama `ci/release/v0.0.1`. Solo se generan artefactos. El artefacto `release-candidate-v0.0.1` aparece al pasar las tres plataformas e incluye `SHA256SUMS.txt`. Antes de publicar consulta las [notas de v0.0.1](release-notes/v0.0.1.md).
 
-## Publicar
+## Publicar el piloto de traducción
 
-1. Verifica que CI esté verde en el commit deseado de la rama predeterminada.
-2. Crea un tag anotado SemVer, por ejemplo:
+El PR y los pushes de rama **solo generan artefactos en Actions**. Además del CI de captura, el mismo workflow compila y prueba en un runner Apple Silicon el piloto español → inglés: filtro de OBS, radio, próxima carga de Whisper con descarga dinámica, Argos opcional, Piper y estado del modelo. El artefacto `macos-arm64-on-demand-pilot-v…` contiene el ZIP instalable y su SHA-256. Los Windows/Intel de captura se conservan como artefactos de CI, no se anuncian como traducción funcional.
 
-   ```bash
-   git tag -a v0.1.0-rc.1 -m "OBS LAN Interpreter 0.1.0-rc.1"
-   git push origin v0.1.0-rc.1
-   ```
+1. Valida el CI completo en `main` y haz una prueba con micrófono y teléfono reales antes del evento. No confundas el PKG de captura con el ZIP completo del piloto.
+2. Antes de habilitar distribución pública, verifica y documenta la licencia del proyecto, dependencias que se redistribuyen y cómo entregar el código fuente correspondiente. Solo tras esa revisión debe existir `LICENSE` y habilitarse `INTERPRETER_PUBLIC_DISTRIBUTION_APPROVED=true` en las variables del repositorio.
+3. Crea y sube un tag de prerelease SemVer en un commit de `main`, por ejemplo `v0.0.1-beta.1`. El tag vuelve a ejecutar CI y no publica si el ZIP no contiene el PKG, el servidor, los comandos y los archivos requeridos, o si falla SHA-256.
+4. GitHub crea un borrador, comprueba nombres y hashes de los archivos subidos y recién después publica el prerelease. No publiques a mano un borrador incompleto. El piloto usa firma ad hoc y no está notarizado.
 
-3. El push del tag dispara nuevamente la matriz. La publicación requiere que el tag corresponda a un commit de la rama predeterminada y que coincidan los tres paquetes. GitHub genera las notas; el workflow sube el ZIP, los dos PKG y SHA256SUMS.txt a un mismo borrador, comprueba que estén los cuatro archivos y recién entonces lo publica. Los tags con sufijo (alpha, beta, rc, etc.) se publican como prerelease.
-4. Si la publicación se interrumpe después de crear el borrador, verifica que nunca se haya publicado, elimina solo ese borrador y vuelve a ejecutar la publicación. El workflow no reemplaza ni borra releases existentes.
+## Instalar paquetes de captura de CI
 
-## Descargar e instalar
-
-- Descarga el paquete de tu arquitectura desde [Releases](https://github.com/chech0x/obs-lan-interpreter/releases) y compara su SHA-256 con SHA256SUMS.txt. Cierra OBS antes de instalar.
+- Descarga el artefacto de captura de tu arquitectura desde [Actions](https://github.com/chech0x/obs-lan-interpreter/actions) y compara su SHA-256 con SHA256SUMS.txt. Cierra OBS antes de instalar.
 - **Windows x64:** extrae el ZIP en `%ProgramData%` para terminar en `%ProgramData%\obs-studio\plugins\obs-lan-interpreter\obs-lan-interpreter.dll`. Puede requerir permisos de administrador. No copies el ZIP al directorio binario de OBS.
 - **Mac:** abre el PKG de tu arquitectura (arm64 para M1/M2 y otros Apple Silicon, x86_64 para Intel) e instala para el usuario actual. El bundle termina en `~/Library/Application Support/obs-studio/plugins/obs-lan-interpreter.plugin`.
 - Reabre OBS. En los filtros de una fuente de audio, busca **LAN Interpreter Capture (lab)**. Eso prueba que se cargó el filtro, no el flujo de traducción.
