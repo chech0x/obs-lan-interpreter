@@ -51,6 +51,18 @@ def ready_for_worker(model, marker=None):
 
 
 def prepare(model, stage, overlay=None, wheel_lock=None, archive_cache=None):
+    def progress(phase, count=0):
+        text = f"{phase}:{count}"
+        temp = stage / "progress.tmp"
+        try:
+            temp.write_text(text, encoding="ascii")
+            os.replace(temp, stage / "progress")
+        except OSError:
+            # A concurrent status reader must not abort verified preparation.
+            pass
+        print(f"Argos {text}", flush=True)
+
+    progress("dependencies")
     """Stage the verified model off to the side, then publish its whole tree."""
     if overlay is not None:
         sys.path.append(str(prepare_overlay(overlay, wheel_lock, stage)))
@@ -62,7 +74,8 @@ def prepare(model, stage, overlay=None, wheel_lock=None, archive_cache=None):
         return
     if model.is_symlink() or model.parent.is_symlink():
         raise ValueError("Refusing a symbolic-link cache location")
-    candidate = install(stage / "models", archive_cache or stage / "archive")
+    candidate = install(stage / "models", archive_cache or stage / "archive", progress=progress)
+    progress("validating")
     if not verified(candidate):
         raise ValueError("Argos extracted-member integrity verification failed")
     if model.exists():
@@ -73,7 +86,8 @@ def prepare(model, stage, overlay=None, wheel_lock=None, archive_cache=None):
 
 
 def maintain(work, model, owner_gone, spawn, retire, wait, set_status,
-             *, validate=verified, timeout=240., clock=time.monotonic):
+             *, validate=verified, timeout=240., wall_timeout=3600.,
+             clock=time.monotonic, read_progress=lambda _: None, diagnostic=lambda _: None):
     """Optional monitor, running away from the radio/watchdog/capture thread."""
     marker = work / "argos-ready"
     marker.unlink(missing_ok=True)
@@ -95,13 +109,28 @@ def maintain(work, model, owner_gone, spawn, retire, wait, set_status,
             child = None
             result = None
             try:
-                child = spawn(Path(tmp))
-                deadline = clock() + timeout
-                while not owner_gone() and clock() < deadline:
+                stage = Path(tmp)
+                child = spawn(stage)
+                started = last_activity = clock()
+                progress = None
+                while not owner_gone():
+                    now = clock()
                     result = child.poll()
                     if result is not None:
+                        if result:
+                            diagnostic(f"Argos helper exited with status {result}")
                         break
-                    wait(min(.1, max(0., deadline - clock())))
+                    if now >= started + wall_timeout:
+                        diagnostic("Argos preparation reached its maximum duration")
+                        break
+                    current = read_progress(stage)
+                    if current is not None and current != progress:
+                        progress, last_activity = current, now
+                    remaining = min(started + wall_timeout, last_activity + timeout) - now
+                    if remaining <= 0:
+                        diagnostic("Argos preparation made no progress before the inactivity limit")
+                        break
+                    wait(min(.1, remaining))
             except OSError:
                 pass
             finally:

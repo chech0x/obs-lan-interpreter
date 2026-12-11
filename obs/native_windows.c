@@ -11,7 +11,7 @@ static SRWLOCK lock = SRWLOCK_INIT;
 static HANDLE child, writer, job;
 static bool attempted;
 static WCHAR run_dir[PATH_CAP], radio[PATH_CAP], qr[PATH_CAP], retry[PATH_CAP], runtime_status[PATH_CAP];
-static WCHAR argos_state[PATH_CAP], argos_marker[PATH_CAP], argos_request[PATH_CAP];
+static WCHAR argos_state[PATH_CAP], argos_progress[PATH_CAP], argos_marker[PATH_CAP], argos_request[PATH_CAP];
 static char setting[PATH_CAP*3], ready[PATH_CAP*3], model[PATH_CAP*3];
 static const char *failure;
 static const char argos_available[] = "Argos ES a EN: opcional, descarga del modelo y sus dependencias";
@@ -44,7 +44,8 @@ static bool paths(WCHAR *log) {
     return join(log,run_dir,L"native.log") && join(radio,run_dir,L"radio.json") &&
         join(qr,run_dir,L"show-qr") && join(retry,run_dir,L"retry-voice") &&
         join(runtime_status,run_dir,L"runtime.json") &&
-        join(argos_state,run_dir,L"argos.json") && join(argos_marker,run_dir,L"argos-ready") &&
+        join(argos_state,run_dir,L"argos.json") && join(argos_progress,run_dir,L"argos-progress") &&
+        join(argos_marker,run_dir,L"argos-ready") &&
         join(argos_request,run_dir,L"prepare-argos") &&
         utf_path(setting,run_dir,L"settings.json") && utf_path(ready,run_dir,L"ready") &&
         utf_path(model,run_dir,L"model.json");
@@ -185,7 +186,20 @@ const char *lan_native_argos_status(void) {
     fclose(f);
     if (strstr(buf,"\"available\"")) return argos_available;
     if (strstr(buf,"\"failed\"")) return argos_failed;
-    if (strstr(buf,"\"downloading\"")) return "Argos: preparando en segundo plano; Whisper sigue activo";
+    if (strstr(buf,"\"downloading\"")) {
+        static _Thread_local char detail[128];
+        char phase[72] = {0};
+        FILE *progress = argos_progress[0] ? _wfopen(argos_progress,L"rb") : NULL;
+        if (progress) {
+            (void)fgets(phase,sizeof(phase),progress);
+            fclose(progress);
+        }
+        if (phase[0]) {
+            snprintf(detail,sizeof(detail),"Argos: %s; Whisper sigue activo",phase);
+            return detail;
+        }
+        return "Argos: preparando en segundo plano; Whisper sigue activo";
+    }
     if (strstr(buf,"\"ready\"")) return "Argos: listo para traducir de español a inglés";
     if (strstr(buf,"\"unsupported\"")) return "Argos: dependencias opcionales no disponibles";
     return "";

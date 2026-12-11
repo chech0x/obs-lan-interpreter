@@ -119,7 +119,34 @@ def argos_monitor(work, inputs, stop, *, fixture=False):
     if fixture:
         (work/"fixture-argos-observer").touch()
     def report(directory, value):
+        with contextlib.suppress(OSError):
+            (directory/"argos-progress").unlink(missing_ok=True)
         status(directory, value, "argos")
+    def progress(stage):
+        try:
+            raw = (stage/"progress").read_text(encoding="ascii")
+            phase, _, n = raw.partition(":")
+            messages = {"dependencies": "Verificando dependencias", "cache": "Revisando cache",
+                        "checksum": "Verificando descarga", "extracting": "Extrayendo modelo",
+                        "validating": "Validando modelo"}
+            if phase in ("download-1", "download-2") and n.isascii() and n.isdecimal():
+                percent = min(100, int(n) * 100 // 285208831)
+                message = f"Descargando modelo: {percent}% (servidor {phase[-1]}/2)"
+            else:
+                message = messages.get(phase)
+            if message:
+                out = work/"argos-progress"
+                previous = out.read_text(encoding="ascii") if out.exists() else ""
+                if message != previous:
+                    temp = work/"argos-progress.tmp"
+                    temp.write_text(message, encoding="ascii")
+                    os.replace(temp, out)
+            return raw if message else None
+        except (OSError, ValueError):
+            return None
+    def diagnostic(message):
+        with (work/"argos.log").open("ab") as log:
+            log.write((message+"\n").encode("ascii"))
     def prepared(path):
         if not verified(path):
             return False
@@ -139,8 +166,8 @@ def argos_monitor(work, inputs, stop, *, fixture=False):
         argv = [sys.executable,"-E","-s","-B","-c",bootstrap,script,model,stage]
         if overlay is not None:
             argv.extend(["--overlay",overlay,"--wheel-lock",lock])
-        if fixture and os.environ.get("ONLY_CI_ARGOS_ARCHIVE"):
-            argv.extend(["--archive-cache",os.environ["ONLY_CI_ARGOS_ARCHIVE"]])
+        archive = (os.environ.get("ONLY_CI_ARGOS_ARCHIVE") if fixture else None)
+        argv.extend(["--archive-cache", archive or model.parent.parent / "argos-archive"])
         with (work/"argos.log").open("ab") as log:
             task = Generation(argv,dict(os.environ),log)
         if fixture:
@@ -148,7 +175,7 @@ def argos_monitor(work, inputs, stop, *, fixture=False):
         return task
     try:
         maintain(work,model,stop.is_set,spawn,lambda child:child.stop(),stop.wait,
-                 report,validate=prepared)
+                 report,validate=prepared,read_progress=progress,diagnostic=diagnostic)
     except (OSError, ValueError):
         report(work,"failed")
 
