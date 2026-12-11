@@ -1,7 +1,8 @@
+#include <cstddef>
 #include <dlfcn.h>
 #include <sys/syslimits.h>
 
-extern "C" bool lan_macos_private_dir(char *, size_t);
+extern "C" bool lan_macos_private_dir(char *, std::size_t);
 
 #include <QApplication>
 #include <QClipboard>
