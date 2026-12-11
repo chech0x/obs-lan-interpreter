@@ -34,3 +34,16 @@ Muestra el estado de la radio y el modelo confirmado de Whisper. El QR y
 el enlace privado por IP aparecen solo cuando la radio está disponible.
 El panel no activa por sí solo el micrófono ni modifica la salida de OBS:
 añade el filtro LAN Interpreter a la fuente que quieras traducir.
+
+### Apertura del panel
+
+En Windows, la primera vez que se activa un filtro en una sesión de OBS, el
+panel de radio se abre flotante. Cerrarlo no detiene la radio ni vuelve a
+abrirlo: se puede recuperar desde **Paneles → OBS LAN Interpreter**. Desde ese
+menú o arrastrando el panel también se puede volver a acoplar. **Siempre encima**
+se recuerda y solo afecta al panel flotante, no a la ventana principal.
+
+El enlace y su QR respetan el modo de acceso local. Cuando la radio permite
+escucha sin clave, el enlace se mantiene si no cambian la IP y el puerto. El modo
+**Solo overlays** no quita la clave de la radio. Para agregar una **Fuente de
+navegador** con subtítulos, usa las URLs original o traducida del filtro.

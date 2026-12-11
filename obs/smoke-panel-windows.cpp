@@ -3,6 +3,8 @@
 #include <windows.h>
 #include <QApplication>
 #include <QClipboard>
+#include <QCheckBox>
+#include <QSettings>
 #include <QDockWidget>
 #include <QFile>
 #include <QImage>
@@ -41,7 +43,12 @@ int main(int argc, char **argv)
 
     QMainWindow main;
     QDockWidget dock("OBS LAN Interpreter", &main);
+    QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,work.path());
     QWidget *panel = lan_windows_make_dock();
+    auto *heading=panel->findChild<QLabel*>("radio-panel-title");
+    auto *pin=panel->findChild<QCheckBox*>("listen-topmost");
+    if (!heading || heading->text()!="Panel de radio local" || !pin || !pin->isChecked() ||
+        panel->palette().color(QPalette::Window)!=QColor("#151934")) return 17;
     dock.setWidget(panel);
     main.addDockWidget(Qt::RightDockWidgetArea, &dock);
     auto *copy = panel->findChild<QPushButton*>("listen-copy");
@@ -79,11 +86,27 @@ int main(int argc, char **argv)
     put(work.filePath("settings.json"), "{unreadable");
     lan_windows_refresh_dock(panel);
     if (!link->text().contains("?key=")) return 16;
+    bool presentationDone=false;
+    if (lan_windows_present_once(panel,true,presentationDone)||presentationDone) return 18;
     main.show();
-    dock.setFloating(true);
-    dock.show();
+    dock.hide();
+    if (lan_windows_present_once(panel,false,presentationDone)||presentationDone||dock.isVisible()) return 19;
+    if (!lan_windows_present_once(panel,true,presentationDone) || !presentationDone) return 20;
     QCoreApplication::processEvents();
     if (!dock.isFloating() || !dock.isVisible() || !dock.isWindow() || dock.widget()!=panel) return 8;
+    if (!dock.testAttribute(Qt::WA_ShowWithoutActivating) || dock.size()!=QSize(310,625) ||
+        qr->size()!=QSize(270,270) || !dock.windowFlags().testFlag(Qt::WindowStaysOnTopHint) ||
+        main.windowFlags().testFlag(Qt::WindowStaysOnTopHint)) return 21;
+    pin->setChecked(false);
+    if (dock.windowFlags().testFlag(Qt::WindowStaysOnTopHint) || !dock.isVisible()) return 22;
+    QWidget *newPanel=lan_windows_make_dock();
+    const auto *savedPin=newPanel->findChild<QCheckBox*>("listen-topmost");
+    if (!savedPin || savedPin->isChecked()) return 23;
+    delete newPanel;
+    dock.hide();
+    if (lan_windows_present_once(panel,true,presentationDone) || dock.isVisible()) return 24;
+    dock.setFloating(false);
+    if (dock.isFloating() || main.windowFlags().testFlag(Qt::WindowStaysOnTopHint)) return 25;
     put(work.filePath("radio.json"), R"({"state":"recovering"})");
     lan_windows_refresh_dock(panel);
     if (copy->isEnabled() || !link->text().isEmpty() || !qr->pixmap().isNull()) return 9;
@@ -94,6 +117,6 @@ int main(int argc, char **argv)
     main.removeDockWidget(&dock);
     delete panel;
     QCoreApplication::processEvents();
-    std::puts("Native Qt dock created, detached, refreshed, gated and removed; private copy/QR verified.");
+    std::puts("Offscreen dock: reference styling, one-time unfocused float, dismissal, re-dock, pin persistence and access-aware copy/QR verified.");
     return 0;
 }

@@ -34,6 +34,9 @@ struct capture_state {
 #ifdef _WIN32
     HANDLE pilot_stop;
     HANDLE pilot_thread;
+#ifdef OBS_LAN_WINDOWS_DOCK
+    bool panel_activation_notified;
+#endif
 #elif defined(__APPLE__)
     pthread_t pilot_thread;
     atomic_bool pilot_stop;
@@ -574,6 +577,14 @@ static obs_properties_t *capture_properties(void *opaque) {
 }
 
 static void capture_tick(void *opaque, float seconds) {
+#if defined(_WIN32) && defined(OBS_LAN_WINDOWS_DOCK)
+    struct capture_state *activation=opaque;
+    if(activation&&!activation->panel_activation_notified&&pilot_started(activation)&&
+       obs_source_enabled(activation->source)&&uses_native_pilot()){
+        activation->panel_activation_notified=true;
+        lan_windows_panel_request_open(); /* audio/video thread: atomic request only */
+    }
+#endif
     struct capture_state *q = opaque;
     q->status_elapsed += seconds;
     if (q->status_elapsed < 1.0f) return;
