@@ -121,6 +121,16 @@ fn handle(mut c:TcpStream,state:Broadcast,key:Option<Arc<str>>,model_status:Mode
     }
 }
 fn main()->io::Result<()>{
+    #[cfg(windows)]
+    if env::var_os("OBS_LAN_PILOT_WINDOWS_GATE").is_some() {
+        let mut gate = [0; 1];
+        io::stdin().lock().read_exact(&mut gate)?;
+        if gate != [b'!'] { return Err(io::Error::other("invalid private owner gate")); }
+        thread::spawn(|| {
+            let _ = io::copy(&mut io::stdin().lock(), &mut io::sink());
+            std::process::exit(0);
+        });
+    }
     let args:Vec<String>=env::args().skip(1).collect();
     if args.len()<2{return Err(io::Error::other("usage: pilot HTTP_ADDR WORKER [ARGS...]"))}
     let addr:SocketAddr=args[0].parse().map_err(io::Error::other)?;

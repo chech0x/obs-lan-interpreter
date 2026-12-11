@@ -1,9 +1,11 @@
 param(
     [string]$ObsRoot = (Join-Path $env:ProgramFiles 'obs-studio'),
-    [string]$PackageVersion = ''
+    [string]$PackageVersion = '',
+    [switch]$NativeFixture
 )
 
 $ErrorActionPreference = 'Stop'
+if ($NativeFixture -and $PackageVersion) { throw 'Fixture cannot produce a distributable package' }
 $project = Split-Path -Parent $PSScriptRoot
 $lab = Join-Path $project '.obs-lab'
 $spec = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'buildspec.json') -Raw | ConvertFrom-Json
@@ -41,7 +43,11 @@ try {
     $module = 'obs-lan-interpreter.dll'
     $inc = "/I$sdk"
     $local = "/I$PSScriptRoot"
-    & cl.exe /nologo /std:c11 /experimental:c11atomics /MD /O2 /LD $inc $local (Join-Path $PSScriptRoot 'plugin.c') obs-import.lib /link "/OUT:$module"
+    $inputs = @((Join-Path $PSScriptRoot 'plugin.c'))
+    if ($NativeFixture) {
+        $inputs += '/DOBS_LAN_BUNDLED_COMPANION=1','/DOBS_LAN_NATIVE_WINDOWS_TEST=1',(Join-Path $PSScriptRoot 'native_windows.c')
+    }
+    & cl.exe /nologo /std:c11 /experimental:c11atomics /MD /O2 /LD $inc $local @inputs obs-import.lib /link "/OUT:$module"
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $headers = & dumpbin.exe /headers $module
     if ($LASTEXITCODE -ne 0 -or !($headers -match '8664 machine \(x64\)')) { throw 'Plugin is not x64' }
@@ -58,8 +64,17 @@ try {
 
     & cl.exe /nologo /std:c11 /MD /O2 $inc $local (Join-Path $PSScriptRoot 'smoke.c') obs-import.lib /link /OUT:smoke-capture.exe
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    if ($NativeFixture) { $env:OBS_LAN_NATIVE_CAPTURE_ONLY = '1' }
     & .\smoke-capture.exe "./$module" '.'
+    $captureExit = $LASTEXITCODE
+    if ($NativeFixture) { Remove-Item Env:OBS_LAN_NATIVE_CAPTURE_ONLY }
+    if ($captureExit -ne 0) { exit $captureExit }
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    if ($NativeFixture) {
+        & cl.exe /nologo /std:c11 /MD /O2 /DOBS_LAN_FIXTURE_STAGED_FEED=1 $inc $local (Join-Path $project 'pilot\feed-obs.c') obs-import.lib /link /OUT:feed-native.exe
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
 
     if ($PackageVersion) {
         if ($PackageVersion -notmatch '^[0-9][A-Za-z0-9._-]{0,128}$') { throw 'Invalid package filename version' }

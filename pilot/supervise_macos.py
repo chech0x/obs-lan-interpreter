@@ -71,9 +71,11 @@ class ProbePolicy:
 
 
 def run(directory, host, ip, key, argos, pilot, python, worker, models, voice,
-        owner_gone, launch, check, stop, write_qr, show_qr, delay, *, policy=ProbePolicy(), argos_dynamic=False, pcm_wav=False):
-    links = urls(ip, host, PORT, key)
+        owner_gone, launch, check, stop, write_qr, show_qr, delay, *, policy=ProbePolicy(), argos_dynamic=False, pcm_wav=False, external_links=None, pcm_port=None, announce=True):
+    links = external_links or urls(ip, host, PORT, key)
     env = configuration(directory, key, argos)
+    if pcm_port is not None:
+        env["OBS_LAN_PILOT_PCM_PORT"] = str(pcm_port)
     if pcm_wav:
         env["OBS_LAN_MAC_PCM_WAV"] = "1"
     if argos_dynamic and argos is not None:
@@ -81,6 +83,7 @@ def run(directory, host, ip, key, argos, pilot, python, worker, models, voice,
     args = [pilot, f"{ip}:{links.port}", python, worker,
             "--models", models, "--voice", voice]
     radio = bonjour = None
+    session_established = False
     ready = directory / "ready"
     attempts = 0
     failed = stable = 0
@@ -114,10 +117,12 @@ def run(directory, host, ip, key, argos, pilot, python, worker, models, voice,
             if owner_gone():
                 break
             if responsive:
-                if bonjour is None:
-                    bonjour = launch([DNS, "-R", "OBS LAN Interpreter", "_http._tcp", "local",
-                                      str(links.port), "path=/"], {}, "bonjour.log")
+                if not session_established:
+                    if announce:
+                        bonjour = launch([DNS, "-R", "OBS LAN Interpreter", "_http._tcp", "local",
+                                          str(links.port), "path=/"], {}, "bonjour.log")
                     write_qr(links.ip, directory / "qr.png")
+                    session_established = True
                 status(directory, "ready")
                 failed = stable = 0
                 while not owner_gone():
@@ -138,7 +143,7 @@ def run(directory, host, ip, key, argos, pilot, python, worker, models, voice,
                         failed += 1
                         if failed >= policy.misses:
                             break
-            if owner_gone() or bonjour is None:
+            if owner_gone() or not session_established:
                 break
             retire()
             if attempts >= len(policy.backoff):

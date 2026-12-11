@@ -4,6 +4,7 @@
 #include <util/bmem.h>
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 typedef bool (*take_fn)(obs_source_t *, struct lan_block *);
@@ -52,7 +53,7 @@ int main(int argc, char **argv) {
 #ifdef __APPLE__
     const char *default_model = "base";
 #else
-    const char *default_model = "small";
+    const char *default_model = getenv("OBS_LAN_NATIVE_CAPTURE_ONLY") ? "base" : "small";
 #endif
     bool props_ok = properties &&
         obs_property_get_type(obs_properties_get(properties, "source_language")) == OBS_PROPERTY_LIST &&

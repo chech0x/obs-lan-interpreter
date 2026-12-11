@@ -31,13 +31,15 @@ struct capture_state {
     pthread_t pilot_thread;
     atomic_bool pilot_stop;
     bool pilot_started;
+#endif
+#if defined(__APPLE__) || defined(OBS_LAN_BUNDLED_COMPANION)
     char model_status[320];
     bool model_error;
+#endif
 #if defined(OBS_LAN_BUNDLED_COMPANION)
     const char *native_status;
     bool native_argos;
     const char *native_argos_status;
-#endif
 #endif
     obs_source_t *source;
     float status_elapsed;
@@ -51,7 +53,7 @@ struct capture_state {
 
 OBS_DECLARE_MODULE()
 
-#if defined(__APPLE__) && defined(OBS_LAN_BUNDLED_COMPANION)
+#if defined(OBS_LAN_BUNDLED_COMPANION)
 #include "native_macos.h"
 
 static bool uses_native_pilot(void) {
@@ -100,7 +102,7 @@ void obs_module_unload(void) {
 
 #if defined(_WIN32) || defined(__APPLE__)
 static const char *pilot_setting_path(const char *name) {
-#if defined(__APPLE__) && defined(OBS_LAN_BUNDLED_COMPANION)
+#if defined(OBS_LAN_BUNDLED_COMPANION)
     if (uses_native_pilot()) return lan_native_path(name);
 #endif
     return getenv(name);
@@ -254,13 +256,13 @@ static const char *capture_name(void *type) { (void)type; return "LAN Interprete
 static void capture_defaults(obs_data_t *settings) {
     obs_data_set_default_string(settings, "source_language", "es");
     obs_data_set_default_string(settings, "target_language", "en");
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(OBS_LAN_BUNDLED_COMPANION)
     obs_data_set_default_string(settings, "whisper_model", "base");
 #else
     obs_data_set_default_string(settings, "whisper_model", "small");
 #endif
     obs_data_set_default_string(settings, "keywords", "");
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(OBS_LAN_BUNDLED_COMPANION)
     obs_data_set_default_string(settings, "translation_engine", "whisper");
 #endif
 }
@@ -273,13 +275,13 @@ static void capture_update(void *opaque, obs_data_t *settings) {
     if (!pilot_started(q) || !path || !*path) return;
     obs_data_t *data = obs_data_create();
     const char *keys[] = {"source_language", "target_language", "whisper_model", "keywords"
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(OBS_LAN_BUNDLED_COMPANION)
         , "translation_engine"
 #endif
     };
     for (size_t i = 0; i < sizeof(keys)/sizeof(*keys); ++i)
         obs_data_set_string(data, keys[i], obs_data_get_string(settings, keys[i]));
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(OBS_LAN_BUNDLED_COMPANION)
     obs_data_set_int(data, "model_retry", obs_data_get_int(settings, "model_retry"));
 #endif
     if (!obs_data_save_json_safe(data, path, "tmp", NULL))
@@ -318,7 +320,7 @@ static bool refresh_radio(obs_properties_t *props, obs_property_t *button, void 
     return true;
 }
 
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(OBS_LAN_BUNDLED_COMPANION)
 static bool model_label(struct capture_state *q, char *label, size_t cap) {
     const char *path = pilot_setting_path("OBS_LAN_PILOT_MODEL_STATE");
     snprintf(label, cap, "Whisper: esperando al motor local");
@@ -388,11 +390,11 @@ static obs_properties_t *capture_properties(void *opaque) {
     obs_property_set_long_description(keywords, "Ejemplo: ENFA, familia, Gracias al Se\xC3\xB1or. Son pistas, no sustituciones.");
     obs_property_t *model = obs_properties_add_list(p, "whisper_model", "Modelo de Whisper",
         OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(OBS_LAN_BUNDLED_COMPANION)
     obs_property_list_add_string(model, "Tiny", "tiny");
 #endif
     obs_property_list_add_string(model, "Base", "base");
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(OBS_LAN_BUNDLED_COMPANION)
     obs_property_list_add_string(model, "Small Q5 (190 MB)", "small-q5_1");
     obs_property_list_add_string(model, "Small (488 MB)", "small");
     obs_property_list_add_string(model, "Medium Q5 (539 MB; experimental)", "medium-q5_0");
@@ -403,7 +405,7 @@ static obs_properties_t *capture_properties(void *opaque) {
     obs_property_list_add_string(model, "Medium", "medium");
     obs_property_list_add_string(model, "Large v3", "large-v3");
 #endif
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(OBS_LAN_BUNDLED_COMPANION)
     char model_progress[320];
     bool model_error = model_label(opaque, model_progress, sizeof(model_progress));
     obs_properties_add_text(p, "model_progress", model_progress, OBS_TEXT_INFO);
@@ -421,7 +423,7 @@ static obs_properties_t *capture_properties(void *opaque) {
     obs_property_t *status = obs_properties_add_button(p, "radio_status",
         radio_label(radio_is_active(opaque)), refresh_radio);
     obs_property_set_long_description(status, "Estado del servicio de radio. Pulsa para comprobarlo de nuevo.");
-#if defined(__APPLE__) && defined(OBS_LAN_BUNDLED_COMPANION)
+#if defined(OBS_LAN_BUNDLED_COMPANION)
     if (uses_native_pilot()) {
         obs_properties_add_text(p, "native_radio_info", lan_native_status(), OBS_TEXT_INFO);
 #ifdef OBS_LAN_THIN_COMPANION
@@ -452,7 +454,7 @@ static void capture_tick(void *opaque, float seconds) {
     q->status_elapsed = 0;
     bool active = radio_is_active(q);
     bool changed = active != q->status_active;
-#if defined(__APPLE__) && defined(OBS_LAN_BUNDLED_COMPANION)
+#if defined(OBS_LAN_BUNDLED_COMPANION)
     if (uses_native_pilot()) {
         const char *native_status = lan_native_status();
         bool argos_ready = lan_native_argos();
@@ -465,7 +467,7 @@ static void capture_tick(void *opaque, float seconds) {
     }
 #endif
     q->status_active = active;
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(OBS_LAN_BUNDLED_COMPANION)
     char label[sizeof(q->model_status)];
     bool error = model_label(q, label, sizeof(label));
     if (error != q->model_error || strcmp(label, q->model_status)) {
@@ -489,7 +491,12 @@ static void *capture_create(obs_data_t *config, obs_source_t *source) {
     state->rate = config_audio.samples_per_sec;
 #ifdef _WIN32
     const char *flag=getenv("OBS_LAN_PILOT");
-    if (flag && !strcmp(flag,"1") && state->rate==48000) {
+    bool available=flag && !strcmp(flag,"1");
+#if defined(OBS_LAN_BUNDLED_COMPANION)
+    if (uses_native_pilot() && state->rate==48000 && !getenv("OBS_LAN_NATIVE_CAPTURE_ONLY"))
+        available=start_native_pilot();
+#endif
+    if (available && state->rate==48000) {
         state->pilot_stop=CreateEventW(NULL,TRUE,FALSE,NULL);
         if (state->pilot_stop)
             state->pilot_thread=(HANDLE)_beginthreadex(NULL,0,pilot_sender,state,0,NULL);

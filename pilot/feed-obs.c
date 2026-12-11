@@ -50,7 +50,7 @@ static bool phase_ready(const char *directory, unsigned phase, obs_source_t *fil
 #endif
 
 int main(int argc,char **argv){
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(OBS_LAN_FIXTURE_STAGED_FEED)
     if(argc!=2)return 1;
     FILE *in=NULL;if(fopen_s(&in,argv[1],"rb")||!in)return 1;
     const char *module_path="./obs-lan-interpreter.dll", *resources=".";
