@@ -72,6 +72,12 @@ static bool native_qr_button(obs_properties_t *props, obs_property_t *button, vo
     return true;
 }
 
+static bool native_voice_retry_button(obs_properties_t *props, obs_property_t *button, void *opaque) {
+    (void)props; (void)button; (void)opaque;
+    lan_native_retry_voice();
+    return false;
+}
+
 void obs_module_unload(void) {
     lan_native_stop();
 }
@@ -402,6 +408,10 @@ static obs_properties_t *capture_properties(void *opaque) {
     obs_property_set_long_description(status, "Estado del servicio de radio. Pulsa para comprobarlo de nuevo.");
 #if defined(__APPLE__) && defined(OBS_LAN_BUNDLED_COMPANION)
     if (uses_native_pilot()) {
+        obs_properties_add_text(p, "native_radio_info", lan_native_status(), OBS_TEXT_INFO);
+        obs_property_t *voice_retry = obs_properties_add_button(
+            p, "retry_voice", "Reintentar preparar la voz inglesa", native_voice_retry_button);
+        obs_property_set_visible(voice_retry, lan_native_voice_error());
         obs_property_t *qr = obs_properties_add_button(p, "radio_qr", "Abrir QR de escucha", native_qr_button);
         obs_property_set_long_description(qr, lan_native_status());
     }

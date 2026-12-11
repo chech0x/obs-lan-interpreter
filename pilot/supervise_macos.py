@@ -171,24 +171,12 @@ def local_transport_check(url, token):
 def live(args):
     import fcntl
     from argos_assets import ready
-    from native_voice import checked_voice
+    from native_voice import provision_voice
     import qrcode
     root = args.runtime.resolve()
     work = args.run.resolve()
     state = work.parent
     models = state / "models"
-    models.mkdir(exist_ok=True, mode=0o700)
-    voice = checked_voice(root / "voice") or checked_voice(models)
-    if voice is None:
-        status(work, "missing-voice")
-        return
-    argos = next((p for p in (models / "argos-es-en-1.9", root / "argos")
-                  if ready(p)), None)
-    if argos and all(importlib.util.find_spec(n)
-                     for n in ("ctranslate2", "sacremoses", "subword_nmt")):
-        (work / "argos-ready").touch()
-    else:
-        argos = None
     # Never let a second launch evict the live session.
     with (state / "native-radio.lock").open("a", encoding="ascii") as lock:
         try:
@@ -241,6 +229,23 @@ def live(args):
                     with contextlib.suppress(ProcessLookupError):
                         os.killpg(child.pid, signal.SIGKILL)
                     child.wait(timeout=2)
+        voice_cache = state / "voice-ljspeech"
+        voice = provision_voice(
+            work, voice_cache, stop.is_set,
+            lambda stage: launch([sys.executable, "-E", "-s", "-B",
+                                  Path(__file__).with_name("native_voice.py"),
+                                  voice_cache, "--stage", stage], {}, "voice.log"),
+            stop_child, stop.wait, status)
+        if voice is None or stop.is_set():
+            return
+        models.mkdir(exist_ok=True, mode=0o700)
+        argos = next((p for p in (models / "argos-es-en-1.9", root / "argos")
+                      if ready(p)), None)
+        if argos and all(importlib.util.find_spec(n)
+                         for n in ("ctranslate2", "sacremoses", "subword_nmt")):
+            (work / "argos-ready").touch()
+        else:
+            argos = None
         def open_image(path):
             subprocess.run(["/usr/bin/open", str(path)], timeout=3, check=False,
                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

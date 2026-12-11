@@ -122,5 +122,19 @@ travel in this payload.
 The test package is unsigned and intentionally never installs, publishes,
 exports a package, or requests notarization. The scratch directory is removed
 even on failure. The CI voice cache simulates a separately fetched model; it is
-not evidence of a public license, an automatic first-run download UI, or a Mac
-Gatekeeper/install test.
+not evidence of a public license or a Mac Gatekeeper/install test.
+
+
+### English voice on first use
+
+Once a private network and the OBS session owner are established, the companion
+checks the private per-user voice-ljspeech cache. An intact, hash-verified
+cache needs no voice download on later runs. On first use it downloads just
+the two pinned Piper LJSpeech Medium files upstream (approximately 64 MB) to
+private staging. The OBS filter displays the preparation state; the radio and
+its watchdog do not start until both files are verified. The companion waits
+at most 90 seconds per download attempt, then retires its child and displays
+the Retry control. Closing OBS cancels the attempt, removes partial staging,
+and prevents activation or retry. The separately fetched model is not added to
+the installer. Voice downloading does not decide whether Whisper needs its own
+first-use model download.

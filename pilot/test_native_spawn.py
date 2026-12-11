@@ -36,6 +36,7 @@ p=argparse.ArgumentParser()
 p.add_argument('--run', type=Path, required=True)
 p.add_argument('--runtime', required=True)
 args=p.parse_args()
+(args.run/'radio.json').write_text('{"state":"voice-error"}')
 (args.run/'fixture-ready').touch()
 assert os.read(0, 256) == b''
 (args.run/'fixture-eof').touch()
@@ -48,7 +49,11 @@ assert os.read(0, 256) == b''
 int main(int argc, char **argv) {
     if (argc != 3 || !lan_native_start(argv[1]) || !lan_native_start(argv[1])) return 9;
     if (argv[2][0] == 49) pause();
-    else { getchar(); lan_native_stop(); }
+    else {
+        getchar();
+        if (!lan_native_voice_error() || !lan_native_retry_voice() || lan_native_retry_voice()) return 10;
+        lan_native_stop();
+    }
     return 0;
 }
 """, encoding="ascii")
@@ -74,7 +79,9 @@ int main(int argc, char **argv) {
                 if crash: p.kill()  # exact short-lived fixture only; never OBS.
                 p.stdin.close()
                 p.wait(timeout=2)
-            if not crash: self.assertEqual(p.returncode, 0)
+            if not crash:
+                self.assertEqual(p.returncode, 0)
+                self.assertTrue((run / "retry-voice").is_file())
             deadline = time.monotonic() + 3
             while time.monotonic() < deadline and not (run / "fixture-eof").exists():
                 time.sleep(.02)

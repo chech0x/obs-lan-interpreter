@@ -24,6 +24,8 @@ static pid_t child = -1;
 static int writer = -1;
 static char run[PATH_MAX], settings[PATH_MAX], beat[PATH_MAX], model[PATH_MAX];
 static char radio[PATH_MAX], show[PATH_MAX], native_log[PATH_MAX], argos[PATH_MAX];
+static char voice_retry[PATH_MAX];
+static const char voice_error[] = "Radio: no se pudo preparar la voz inglesa";
 static bool attempted;
 static const char *error_status = NULL;
 
@@ -52,7 +54,8 @@ static bool create_paths(void) {
            join(radio, sizeof(radio), run, "radio.json") &&
            join(show, sizeof(show), run, "show-qr") &&
            join(native_log, sizeof(native_log), run, "native.log") &&
-           join(argos, sizeof(argos), run, "argos-ready");
+           join(argos, sizeof(argos), run, "argos-ready") &&
+           join(voice_retry, sizeof(voice_retry), run, "retry-voice");
 }
 
 bool lan_native_start(const char *runtime) {
@@ -128,10 +131,23 @@ const char *lan_native_status(void) {
     if (strstr(buf, "\"recovering\"")) return "Radio: reconectando en el mismo enlace";
     if (strstr(buf, "\"occupied\"")) return "Radio: ya hay una instancia en uso";
     if (strstr(buf, "\"no-network\"")) return "Radio: falta una red local privada";
-    if (strstr(buf, "\"missing-voice\"")) return "Radio: falta la voz local";
+    if (strstr(buf, "\"preparing-voice\"")) return "Radio: preparando voz inglesa de Piper";
+    if (strstr(buf, "\"voice-error\"")) return voice_error;
     if (strstr(buf, "\"unavailable\"")) return "Radio: no disponible; revisa puerto y motor";
     if (strstr(buf, "\"stopped\"")) return "Radio: detenida";
     return "Radio: iniciando";
+}
+
+bool lan_native_voice_error(void) {
+    return lan_native_status() == voice_error;
+}
+
+bool lan_native_retry_voice(void) {
+    if (!voice_retry[0] || !lan_native_voice_error()) return false;
+    int fd = open(voice_retry, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0) return false;
+    close(fd);
+    return true;
 }
 
 bool lan_native_argos(void) {

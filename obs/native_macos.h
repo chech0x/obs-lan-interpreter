@@ -9,6 +9,8 @@ const char *lan_native_path(const char *name);
 const char *lan_native_status(void);
 bool lan_native_qr(void);
 bool lan_native_argos(void);
+bool lan_native_voice_error(void);
+bool lan_native_retry_voice(void);
 void lan_native_stop(void);
 
 #endif
