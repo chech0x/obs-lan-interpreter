@@ -55,7 +55,7 @@ def main():
     stage.mkdir(mode=0o700)
     overlay = args.scratch / "overlay"
     lock = Path(__file__).with_name("ci_bootstrap") / "x86_64-argos-extra.lock"
-    prepare(model, stage, overlay, lock, args.scratch / "archive")
+    prepare(model, stage, overlay, lock)
     assert verified(model)
     site = cached(overlay, lock)
     assert site is not None
