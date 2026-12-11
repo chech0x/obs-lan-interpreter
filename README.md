@@ -68,3 +68,7 @@ Desde el micrófono real, di tres frases con pausas. Confirma que la radio las r
 - [Compilación, instaladores y releases](docs/releases.md).
 - [Especificación técnica](SPEC.md).
 - Pruebas Rust: `cargo test --offline`. Prueba nativa de captura Windows: `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\obs\test-windows.ps1`.
+
+## License
+
+Project code is [GPL-3.0-or-later](LICENSE). See [thin Apple Silicon test handoff](docs/apple-thin-handoff.md) for the test-only package and source receipt.

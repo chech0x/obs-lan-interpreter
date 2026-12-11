@@ -9,6 +9,13 @@ native_payload="${OBS_LAN_MAC_BUNDLED_RUNTIME:-}"
 native_pkg_smoke="${OBS_LAN_CI_NATIVE_PKG_SMOKE:-0}"
 thin_pkg="${OBS_LAN_CI_NATIVE_THIN_PKG:-0}"
 thin_pilot="${OBS_LAN_CI_NATIVE_PILOT_BINARY:-}"
+thin_receipt="${OBS_LAN_CI_THIN_SOURCE_RECEIPT:-0}"
+[[ "$thin_receipt" == 0 || ( "$thin_receipt" == 1 && "$thin_pkg" == 1 ) ]] || exit 6
+if [[ "$thin_receipt" == 1 ]]; then
+    license_plist='<key>OBSLANInterpreterLicense</key><string>GPL-3.0-or-later</string>'
+else
+    license_plist=''
+fi
 if [[ "$thin_pkg" == 1 ]]; then
     [[ "$native_pkg_smoke" == 1 && -z "$native_payload" && -x "$thin_pilot" &&
        "${OBS_LAN_CI_NATIVE_PKG_E2E:-0}" == 1 && -x "${OBS_LAN_CI_HOST_PYTHON:-}" &&
@@ -84,6 +91,7 @@ cat >"$plug/Contents/Info.plist" <<EOF
 <key>CFBundlePackageType</key><string>BNDL</string>
 <key>CFBundleShortVersionString</key><string>$marketing_version</string>
 <key>CFBundleVersion</key><string>$marketing_version</string>
+$license_plist
 </dict></plist>
 EOF
 plutil -lint "$plug/Contents/Info.plist"
@@ -103,6 +111,17 @@ if [[ -n "$native_payload" || "$thin_pkg" == 1 ]]; then
         clang -std=c11 -arch arm64 -mmacosx-version-min=14.0 -O2 pilot/ci_bootstrap/owner.c -o "$native/bootstrap-owner"
         lipo "$native/bootstrap-owner" -verify_arch arm64
         native_flags+=(-DOBS_LAN_THIN_COMPANION=1)
+        if [[ "$thin_receipt" == 1 ]]; then
+            for executable in "$native/pilot" "$native/bootstrap-owner"; do
+                otool -L "$executable" | tail -n +2 | awk '{print $1}' > "$work/thin-links"
+                if grep -vE '^(/usr/lib/|/System/Library/)' "$work/thin-links"; then
+                    echo 'Unexpected third-party library in the thin companion' >&2
+                    exit 6
+                fi
+            done
+            python3 -B pilot/thin_handoff.py build "$work" "$resources" \
+                --libobs-source "$work/source/$top/libobs" --simde-source "$simde_include/simde"
+        fi
     else
         ditto "$native_payload" "$native"
     fi
@@ -150,6 +169,15 @@ otool -L "$bin"
 libid="$(otool -D "$libobs" | sed -n '2p')"
 [[ "$libid" == @rpath/* ]] || { echo 'Unexpected libOBS install name' >&2; exit 5; }
 otool -L "$bin" | grep -F "$libid"
+if [[ "$thin_receipt" == 1 ]]; then
+    otool -L "$bin" | tail -n +2 | awk '{print $1}' > "$work/plugin-links"
+    while IFS= read -r linked; do
+        if [[ "$linked" != "$libid" && "$linked" != /usr/lib/* && "$linked" != /System/Library/* ]]; then
+            echo "Undeclared native plugin linkage: $linked" >&2
+            exit 6
+        fi
+    done < "$work/plugin-links"
+fi
 if otool -L "$bin" | tail -n +2 | awk '{print $1}' | grep -vE '^(@rpath/|/usr/lib/|/System/Library/)' ; then
     echo 'Plugin contains a nonportable dynamic dependency' >&2
     exit 5
@@ -229,6 +257,9 @@ if [[ "$native_pkg_smoke" == 1 ]]; then
         "$driver" -E -s -B pilot/ci_extracted/check.py \
             "$work/extracted-feed" "$extracted" "$work/e2e" \
             "$OBS_LAN_CI_NATIVE_VOICE_CACHE" "$OBS_LAN_CI_NATIVE_BASE_WEIGHT" "$thin_pkg"
+    fi
+    if [[ "$thin_receipt" == 1 ]]; then
+        "$driver" -E -s -B pilot/thin_handoff.py verify "$work" "$extracted_resources" --pkg "$out"
     fi
     echo 'Private ARM64 PKG expanded, home-relative plugin loaded, and relocated runtime passed.'
     exit 0  # No release output, signing, notarizing, checksum publishing, or installation.
