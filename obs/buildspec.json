@@ -1,0 +1,21 @@
+{
+  "version": "33.1.0-beta1",
+  "assets": {
+    "source": {
+      "file": "OBS-Studio-33.1.0-beta1-Sources.tar.gz",
+      "sha256": "61919cfcc5866bda225aa756ab3f75585a719538f19a1bbd0ccb9b287073d588"
+    },
+    "windows-x64": {
+      "file": "OBS-Studio-33.1.0-beta1-Windows-x64.zip",
+      "sha256": "f06470ee69742eac4f88a5f47f11c2a285d8bc143da7169bd213cc311f5984ea"
+    },
+    "macos-x86_64": {
+      "file": "OBS-Studio-33.1.0-beta1-macOS-Intel.dmg",
+      "sha256": "eb48e14884c510fdc642df8606266e7c00bc376fda1e3e0ae980d071932d9194"
+    },
+    "macos-arm64": {
+      "file": "OBS-Studio-33.1.0-beta1-macOS-Apple.dmg",
+      "sha256": "b68eb9b886cd220b766ef24ee1321601e41993d22e012ccd113cb6fc38e88c14"
+    }
+  }
+}

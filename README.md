@@ -6,6 +6,10 @@
 
 Prototipo local de traducción simultánea. El filtro copia audio de una fuente de OBS sin modificar la salida original. La radio de traducción no se emite por OBS. Diseño, hitos y límites en SPEC.md.
 
+[![OBS Plugin CI and Releases](https://github.com/chech0x/obs-lan-interpreter/actions/workflows/releases.yml/badge.svg)](https://github.com/chech0x/obs-lan-interpreter/actions/workflows/releases.yml)
+
+**Descarga e instalación (Windows x64, macOS Intel y Apple Silicon):** [Releases](https://github.com/chech0x/obs-lan-interpreter/releases) · [Guía de instalación y publicación](docs/releases.md).
+
 ## Estado
 
 - Windows: segmentador de frases en Rust y prueba de integración del filtro nativo con una fuente sintética estéreo en libobs 33.1.0-beta1. No usa micrófono ni abre OBS.

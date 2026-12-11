@@ -1,7 +1,7 @@
 #include <obs.h>
 #include "capture.h"
 #include <util/platform.h>
-#include <windows.h>
+
 #include <stdio.h>
 
 typedef bool (*take_fn)(obs_source_t *, struct lan_block *);
@@ -25,14 +25,13 @@ static struct obs_source_info input_info = {
     .create = test_create,
     .destroy = test_destroy,
 };
-int main(void) {
+int main(int argc, char **argv) {
     struct obs_audio_info audio = {48000, SPEAKERS_STEREO};
     if (!obs_startup("en-US", NULL, NULL) || !obs_reset_audio(&audio)) return 2;
     obs_module_t *module = NULL;
-    if (obs_open_module(&module, "./lan-capture.dll", ".") != 0 || !obs_init_module(module)) return 3;
-    HMODULE dll = GetModuleHandleW(L"lan-capture.dll");
-    if (!dll) return 4;
-    take_fn take = (take_fn)GetProcAddress(dll, "lan_capture_take");
+    if (argc != 3) return 1;
+    if (obs_open_module(&module, argv[1], argv[2]) != 0 || !obs_init_module(module)) return 3;
+    take_fn take = (take_fn)os_dlsym(obs_get_module_lib(module), "lan_capture_take");
     if (!take) return 4;
     obs_register_source(&input_info);
     obs_source_t *source = obs_source_create("lan_interpreter_test_input", "Source", NULL, NULL);

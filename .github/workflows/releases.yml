@@ -1,0 +1,174 @@
+name: OBS Plugin CI and Releases
+
+on:
+  push:
+    branches: [main, 'ci/**']
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: obs-build-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  metadata:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      asset_version: ${{ steps.version.outputs.asset_version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: python3 -m unittest discover -s scripts -v
+      - name: Validate version and tag provenance
+        id: version
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            git merge-base --is-ancestor HEAD "refs/remotes/origin/$DEFAULT_BRANCH" || {
+              echo 'Release tags must point to a commit on the default branch' >&2; exit 1;
+            }
+            tag="$GITHUB_REF_NAME"
+          else
+            tag="v0.1.0-ci.$GITHUB_RUN_NUMBER"
+          fi
+          python3 scripts/release.py metadata "$tag" --output "$GITHUB_OUTPUT"
+
+  package:
+    needs: metadata
+    name: ${{ matrix.platform }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-x64
+            runner: windows-2022
+            arch: x64
+          - platform: macos-x86_64
+            runner: macos-15-intel
+            arch: x86_64
+          - platform: macos-arm64
+            runner: macos-15
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    env:
+      PACKAGE_VERSION: ${{ needs.metadata.outputs.asset_version }}
+      TARGET_ARCH: ${{ matrix.arch }}
+      RUST_TOOLCHAIN: '1.100.1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+        with:
+          path: .obs-lab/downloads
+          key: obs-pinned-${{ matrix.platform }}-${{ hashFiles('obs/buildspec.json') }}
+      - name: Rust tests and optimized build
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          cargo +"$RUST_TOOLCHAIN" test --locked --offline
+          cargo +"$RUST_TOOLCHAIN" build --release --locked --offline
+      - name: Compile, test and package Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = python scripts/fetch_obs.py windows-x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $runtime = Join-Path $env:RUNNER_TEMP 'OBS-runtime'
+          Expand-Archive -LiteralPath $zip -DestinationPath $runtime
+          $dlls = @(Get-ChildItem -LiteralPath $runtime -Filter obs.dll -File -Recurse | Where-Object { $_.Directory.Name -eq '64bit' -and $_.Directory.Parent.Name -eq 'bin' })
+          if ($dlls.Count -ne 1) { throw 'Expected one OBS runtime DLL' }
+          $root = $dlls[0].Directory.Parent.Parent.FullName
+          & .\obs\test-windows.ps1 -ObsRoot $root -PackageVersion $env:PACKAGE_VERSION
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compile, test and package macOS (ad hoc)
+        if: runner.os == 'macOS' && (github.event_name != 'push' || github.ref_type != 'tag' || vars.MACOS_OFFICIAL_SIGNING != 'true')
+        shell: bash
+        run: bash obs/package-macos.sh "$TARGET_ARCH" "$PACKAGE_VERSION"
+      - name: Compile, test, sign and notarize macOS
+        if: runner.os == 'macOS' && github.event_name == 'push' && github.ref_type == 'tag' && vars.MACOS_OFFICIAL_SIGNING == 'true'
+        shell: bash
+        env:
+          APPLE_CERTIFICATES_P12_BASE64: ${{ secrets.APPLE_CERTIFICATES_P12_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_APPLICATION_IDENTITY: ${{ secrets.APPLE_APPLICATION_IDENTITY }}
+          APPLE_INSTALLER_IDENTITY: ${{ secrets.APPLE_INSTALLER_IDENTITY }}
+          APPLE_NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: bash obs/sign-macos.sh "$TARGET_ARCH" "$PACKAGE_VERSION"
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: package-${{ matrix.platform }}
+          path: dist/*
+          if-no-files-found: error
+
+  verify:
+    needs: [metadata, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: package-*
+          path: release
+      - name: Verify the matrix is complete and all checksums match
+        env:
+          VERSION: ${{ needs.metadata.outputs.version }}
+        run: python3 scripts/release.py verify release "$VERSION" --output SHA256SUMS.txt
+
+  publish:
+    needs: [metadata, verify]
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: package-*
+          path: release
+      - name: Draft, verify uploads and publish atomically
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.metadata.outputs.version }}
+          PRERELEASE: ${{ needs.metadata.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          python3 scripts/release.py verify release "$VERSION" --output SHA256SUMS.txt
+          mapfile -d '' -t packages < <(find release -type f \( -name '*.zip' -o -name '*.pkg' \) -print0)
+          [[ "${#packages[@]}" -eq 3 ]]
+          args=(--verify-tag --draft --generate-notes --title "OBS LAN Interpreter $GITHUB_REF_NAME")
+          args+=(--notes "This release packages the current capture plugin for OBS 33.1.0-beta1. Live translation and LAN streaming are not yet included.")
+          if [[ "$PRERELEASE" == true ]]; then args+=(--prerelease --latest=false); fi
+          gh release create "$GITHUB_REF_NAME" "${packages[@]}" SHA256SUMS.txt "${args[@]}"
+          {
+            printf '%s\n' SHA256SUMS.txt
+            for file in "${packages[@]}"; do basename "$file"; done
+          } | LC_ALL=C sort > expected-assets.txt
+          gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name' | LC_ALL=C sort > actual-assets.txt
+          diff -u expected-assets.txt actual-assets.txt
+          gh release edit "$GITHUB_REF_NAME" --draft=false

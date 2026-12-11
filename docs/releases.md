@@ -1,0 +1,58 @@
+# Compilación y releases
+
+El workflow [OBS Plugin CI and Releases](../.github/workflows/releases.yml) se ejecuta en los runners hospedados por GitHub:
+
+| Plataforma | Runner | Artefacto |
+| --- | --- | --- |
+| Windows x64 | windows-2022 | ZIP |
+| macOS Intel | macos-15-intel | PKG x86_64 |
+| macOS Apple Silicon (incluye M2) | macos-15 | PKG arm64 |
+
+Esta matriz valida el plugin de captura actualmente implementado con las bibliotecas oficiales de **OBS Studio 33.1.0-beta1**, x64 en Windows, y arm64 o x86_64 en Mac. No declara soporte para otras versiones de OBS. No instala OBS, no incluye Whisper/Piper ni publica audio por LAN todavía. El ZIP y los PKG incluyen solo el plugin; libOBS y sus bibliotecas provienen de la instalación de OBS. Los componentes Rust se compilan y prueban por separado hasta que exista un ejecutable compañero que empaquetar.
+
+## Probar sin publicar
+
+- Un push a una rama ci/... (o a main) y los PR hacia main ejecutan CI. También se puede usar **Actions → OBS Plugin CI and Releases → Run workflow** cuando el workflow ya esté en la rama predeterminada. Los builds manuales generan artefactos para descargar, nunca publican un release.
+- Cada runner verifica la descarga de OBS contra SHA-256 antes de usarla, prueba el segmentador, compila con optimización, valida arquitectura y dependencias y carga el filtro mediante libOBS con audio sintético. El trabajo final verifica que estén los tres paquetes y que sus checksums coincidan.
+
+## Publicar
+
+1. Verifica que CI esté verde en el commit deseado de la rama predeterminada.
+2. Crea un tag anotado SemVer, por ejemplo:
+
+   ```bash
+   git tag -a v0.1.0-rc.1 -m "OBS LAN Interpreter 0.1.0-rc.1"
+   git push origin v0.1.0-rc.1
+   ```
+
+3. El push del tag dispara nuevamente la matriz. La publicación requiere que el tag corresponda a un commit de la rama predeterminada y que coincidan los tres paquetes. GitHub genera las notas; el workflow sube el ZIP, los dos PKG y SHA256SUMS.txt a un mismo borrador, comprueba que estén los cuatro archivos y recién entonces lo publica. Los tags con sufijo (alpha, beta, rc, etc.) se publican como prerelease.
+4. Si la publicación se interrumpe después de crear el borrador, verifica que nunca se haya publicado, elimina solo ese borrador y vuelve a ejecutar la publicación. El workflow no reemplaza ni borra releases existentes.
+
+## Descargar e instalar
+
+- Descarga el paquete de tu arquitectura desde [Releases](https://github.com/chech0x/obs-lan-interpreter/releases) y compara su SHA-256 con SHA256SUMS.txt. Cierra OBS antes de instalar.
+- **Windows x64:** extrae el ZIP en `%ProgramData%` para terminar en `%ProgramData%\obs-studio\plugins\obs-lan-interpreter\obs-lan-interpreter.dll`. Puede requerir permisos de administrador. No copies el ZIP al directorio binario de OBS.
+- **Mac:** abre el PKG de tu arquitectura (arm64 para M1/M2 y otros Apple Silicon, x86_64 para Intel) e instala para el usuario actual. El bundle termina en `~/Library/Application Support/obs-studio/plugins/obs-lan-interpreter.plugin`.
+- Reabre OBS. En los filtros de una fuente de audio, busca **LAN Interpreter Capture (lab)**. Eso prueba que se cargó el filtro, no el flujo de traducción.
+
+Apple puede bloquear un PKG no notarizado. En modo inicial se firma ad hoc **el bundle del plugin**, no el PKG: eso no identifica al desarrollador ni sustituye la notarización. Usa los paquetes de prueba solo si confías en su procedencia y comprobaste el SHA-256. No desactives Gatekeeper globalmente; usa el flujo oficial de revisión individual de macOS si aparece y tienes autorización. Para uso normal, prefiere paquetes firmados y notarizados.
+
+## Firma oficial opcional
+
+Cuando estén disponibles los certificados, configura la variable de repositorio `MACOS_OFFICIAL_SIGNING=true` y estos GitHub Secrets. Solo los builds macOS de tags publicados reciben las credenciales; un secreto faltante falla el job en vez de degradar a ad hoc.
+
+- `APPLE_CERTIFICATES_P12_BASE64`: PKCS#12 en base64 con ambas identidades y claves privadas.
+- `APPLE_CERTIFICATE_PASSWORD`: contraseña del PKCS#12.
+- `APPLE_APPLICATION_IDENTITY` y `APPLE_INSTALLER_IDENTITY`: nombres de las identidades Developer ID Application e Installer.
+- `APPLE_NOTARY_KEY_BASE64`: clave privada de API de App Store Connect en base64.
+- `APPLE_NOTARY_KEY_ID` y `APPLE_NOTARY_ISSUER_ID`: identificadores de esa clave.
+
+El workflow importa las identidades en un llavero temporal, firma app y paquete, solicita notarización y adjunta/verifica el ticket antes del checksum. La ruta con credenciales se prueba al disponer de certificados autorizados, no con secretos de prueba.
+
+## Validación manual pendiente
+
+- Instalación y carga desde OBS con interfaz gráfica en Windows y en un Mac Intel y Apple Silicon compatibles (incluido M2); comportamiento de Gatekeeper al descargar; desinstalación y coexistencia con una instalación existente.
+- Fuente de audio física, permiso de micrófono y continuidad durante una sesión real.
+- Cuando estén integrados: traducción, TTS, radio desde un celular en la LAN y latencia de extremo a extremo.
+
+Referencias: [runners de GitHub](https://docs.github.com/en/actions/reference/runners/github-hosted-runners), [plantilla oficial OBS](https://github.com/obsproject/obs-plugintemplate), [rutas de instalación OBS](https://obsproject.com/kb/legacy-plugin-developer-info), [Gatekeeper](https://support.apple.com/102445).
