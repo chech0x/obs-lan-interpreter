@@ -10,7 +10,7 @@
 static SRWLOCK lock = SRWLOCK_INIT;
 static HANDLE child, writer, job;
 static bool attempted;
-static WCHAR run_dir[PATH_CAP], radio[PATH_CAP], qr[PATH_CAP], retry[PATH_CAP];
+static WCHAR run_dir[PATH_CAP], radio[PATH_CAP], qr[PATH_CAP], retry[PATH_CAP], runtime_status[PATH_CAP];
 static char setting[PATH_CAP*3], ready[PATH_CAP*3], model[PATH_CAP*3];
 static const char *failure;
 static const char voice_error[] = "Radio: no se pudo preparar la voz inglesa";
@@ -40,6 +40,7 @@ static bool paths(WCHAR *log) {
         !join(run_dir, state, leaf) || !CreateDirectoryW(run_dir,NULL)) return false;
     return join(log,run_dir,L"native.log") && join(radio,run_dir,L"radio.json") &&
         join(qr,run_dir,L"show-qr") && join(retry,run_dir,L"retry-voice") &&
+        join(runtime_status,run_dir,L"runtime.json") &&
         utf_path(setting,run_dir,L"settings.json") && utf_path(ready,run_dir,L"ready") &&
         utf_path(model,run_dir,L"model.json");
 }
@@ -52,15 +53,21 @@ bool lan_native_start(const char *runtime) {
         return started;
     }
     attempted = true;
-    WCHAR root[PATH_CAP], python[PATH_CAP], script[PATH_CAP], log[PATH_CAP], cmd[PATH_CAP*5];
+    WCHAR root[PATH_CAP], program[PATH_CAP], script[PATH_CAP], owner[PATH_CAP], log[PATH_CAP], cmd[PATH_CAP*5];
     HANDLE log_file = INVALID_HANDLE_VALUE, reader = NULL;
     PPROC_THREAD_ATTRIBUTE_LIST attr = NULL;
     BOOL attrs_ready = FALSE;
     PROCESS_INFORMATION pi = {0};
     bool ok = false;
     if (!runtime || !MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,runtime,-1,root,PATH_CAP) ||
-        !join(python,root,L"python\\python.exe") || !join(script,root,L"scripts\\supervise_windows.py") ||
-        GetFileAttributesW(python)==INVALID_FILE_ATTRIBUTES || GetFileAttributesW(script)==INVALID_FILE_ATTRIBUTES) {
+        !join(program,root,L"python\\python.exe") || !join(script,root,L"scripts\\supervise_windows.py") ||
+        !join(owner,root,L"windows-owner.exe") || GetFileAttributesW(script)==INVALID_FILE_ATTRIBUTES) {
+        failure="Radio: paquete local incompleto";
+        goto cleanup;
+    }
+    bool thin=GetFileAttributesW(owner)!=INVALID_FILE_ATTRIBUTES;
+    if (thin) wcscpy_s(program,PATH_CAP,owner);
+    if (GetFileAttributesW(program)==INVALID_FILE_ATTRIBUTES) {
         failure="Radio: paquete local incompleto";
         goto cleanup;
     }
@@ -87,13 +94,16 @@ bool lan_native_start(const char *runtime) {
     si.StartupInfo.hStdOutput=log_file;
     si.StartupInfo.hStdError=log_file;
     si.lpAttributeList=attr;
-    if (_snwprintf_s(cmd,PATH_CAP*5,_TRUNCATE,L"\"%ls\" -E -s -B \"%ls\" --run \"%ls\" --runtime \"%ls\"",
-                    python,script,run_dir,root)<0) goto cleanup;
+    const WCHAR *pattern=thin?L"\"%ls\" --run \"%ls\" --runtime \"%ls\"":
+        L"\"%ls\" -E -s -B \"%ls\" --run \"%ls\" --runtime \"%ls\"";
+    int formatted=thin?_snwprintf_s(cmd,PATH_CAP*5,_TRUNCATE,pattern,program,run_dir,root):
+        _snwprintf_s(cmd,PATH_CAP*5,_TRUNCATE,pattern,program,script,run_dir,root);
+    if (formatted<0) goto cleanup;
 #ifdef OBS_LAN_NATIVE_WINDOWS_TEST
     if (GetEnvironmentVariableW(L"ONLY_CI_HTTP",NULL,0) > 0 &&
         wcsncat_s(cmd,PATH_CAP*5,L" --fixture",_TRUNCATE)) goto cleanup;
 #endif
-    if (!CreateProcessW(python,cmd,NULL,NULL,TRUE,
+    if (!CreateProcessW(program,cmd,NULL,NULL,TRUE,
                        EXTENDED_STARTUPINFO_PRESENT|CREATE_NO_WINDOW|CREATE_SUSPENDED,
                        NULL,root,&si.StartupInfo,&pi)) goto cleanup;
     if (!AssignProcessToJobObject(job,pi.hProcess) || ResumeThread(pi.hThread)==(DWORD)-1) goto cleanup;
@@ -124,7 +134,18 @@ const char *lan_native_path(const char *name) {
 const char *lan_native_status(void) {
     if (failure) return failure;
     FILE *f=radio[0] ? _wfopen(radio,L"rb") : NULL;
-    if (!f) return "Radio: preparando motor local";
+    if (!f) {
+        f=runtime_status[0] ? _wfopen(runtime_status,L"rb") : NULL;
+        if (!f) return "Radio: preparando motor local";
+        char progress[512]={0};
+        (void)fgets(progress,sizeof(progress),f);
+        fclose(f);
+        if (strstr(progress,"\"error\"")) return "Radio: fallo preparando motor local";
+        if (strstr(progress,"\"downloading\"")) return "Radio: descargando componentes del motor local";
+        if (strstr(progress,"\"verifying\"")) return "Radio: verificando componentes del motor local";
+        if (strstr(progress,"\"installing\"")) return "Radio: instalando componentes del motor local";
+        return "Radio: preparando motor local";
+    }
     char buf[128]={0};
     (void)fgets(buf,sizeof(buf),f);
     fclose(f);

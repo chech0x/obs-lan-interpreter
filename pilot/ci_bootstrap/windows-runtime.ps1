@@ -6,6 +6,7 @@ param(
     [switch]$WithArgos
 )
 $ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 Set-StrictMode -Version Latest
 $engine = if ($WithArgos) { 'argos' } else { 'whisper' }
 $base = [IO.Path]::GetFullPath([Environment]::GetFolderPath('LocalApplicationData')).TrimEnd('\')

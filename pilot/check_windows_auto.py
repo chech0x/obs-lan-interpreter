@@ -61,9 +61,9 @@ def exited(pid):
         k.CloseHandle(h)
 
 
-def main(exe, plugin, resources, voice, weights):
+def main(exe, plugin, resources, voice, weights, *, thin=False):
     assert os.name=="nt"
-    with tempfile.TemporaryDirectory(prefix="obs-private-windows-") as t:
+    with tempfile.TemporaryDirectory(prefix="obs-private-windows-", dir=os.environ["LOCALAPPDATA"] if thin else None) as t:
         root=Path(t)
         state=root/"OBS LAN Interpreter"
         state.mkdir()
@@ -84,12 +84,21 @@ def main(exe, plugin, resources, voice, weights):
         env.update(LOCALAPPDATA=str(root),ONLY_CI_HTTP=str(http),OBS_LAN_PILOT_PCM_PORT=str(ingress),
                    OBS_LAN_FIXTURE_MODEL="base",HTTP_PROXY="http://127.0.0.1:1",HTTPS_PROXY="http://127.0.0.1:1",
                    ALL_PROXY="http://127.0.0.1:1", NO_PROXY="127.0.0.1")
+        if thin:
+            for proxy in ("HTTP_PROXY","HTTPS_PROXY","ALL_PROXY"):
+                env.pop(proxy, None)
+            assert not (resources.parent/"python").exists()
+            assert not (resources/"native-runtime/python").exists()
         opener=build_opener(ProxyHandler({}))
         with (root/"obs.log").open("wb") as log:
             owner=subprocess.Popen([exe,pcm,plugin,resources,root],cwd=exe.parent,env=env,
                                    stdin=subprocess.DEVNULL,stdout=log,stderr=log)
         try:
-            session=wait(lambda:next(state.glob("native.*/test-url"),None),limit=45).parent
+            session=wait(lambda:next(state.glob("native.*/test-url"),None),limit=380 if thin else 45).parent
+            if thin:
+                runtime=json.loads((session/"runtime.json").read_text(encoding="ascii"))
+                assert runtime["state"]=="ready" and runtime["completed"]==20
+                assert list((state/"windows-runtime").glob("whisper-*/python/python.exe"))
             capability=wait(lambda:(session/"test-url").read_text(encoding="ascii"))
             base,token=capability.split("/?",1)
             assert base==f"http://127.0.0.1:{http}"
@@ -150,4 +159,6 @@ def main(exe, plugin, resources, voice, weights):
 
 
 if __name__=="__main__":
-    main(*map(lambda s:Path(s).resolve(strict=True),sys.argv[1:]))
+    args=sys.argv[1:]
+    thin=(args[:1]==["--thin"])
+    main(*map(lambda s:Path(s).resolve(strict=True),args[1:] if thin else args),thin=thin)

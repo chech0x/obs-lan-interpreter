@@ -74,6 +74,8 @@ try {
     if ($NativeFixture) {
         & cl.exe /nologo /std:c11 /MD /O2 /DOBS_LAN_FIXTURE_STAGED_FEED=1 $inc $local (Join-Path $project 'pilot\feed-obs.c') obs-import.lib /link /OUT:feed-native.exe
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        & cl.exe /nologo /std:c11 /MT /O2 (Join-Path $project 'pilot\ci_bootstrap\windows-owner.c') /link /OUT:windows-owner.exe
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
 
     if ($PackageVersion) {
