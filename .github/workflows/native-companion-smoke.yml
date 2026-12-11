@@ -2,7 +2,7 @@ name: Private native companion smoke
 
 on:
   push:
-    branches: [test/interpreter-native-smoke]
+    branches: [test/interpreter-native-smoke, test/interpreter-thin-smoke]
   workflow_dispatch:
     inputs:
       with_argos:
@@ -20,6 +20,7 @@ permissions:
 
 jobs:
   native-smoke:
+    if: ${{ github.ref != 'refs/heads/test/interpreter-thin-smoke' }}
     runs-on: macos-26
     timeout-minutes: 30
     env:
@@ -39,7 +40,7 @@ jobs:
       # No artifact upload or publishing. The staging script deletes its scratch.
 
   thin-runtime-smoke:
-    if: ${{ inputs.with_thin }}
+    if: ${{ inputs.with_thin || github.ref == 'refs/heads/test/interpreter-thin-smoke' }}
     runs-on: macos-26
     timeout-minutes: 35
     env:
