@@ -35,7 +35,7 @@ for framework in "$frameworks"/*.framework; do
     case "$name" in obs|libobs|OBS) libobs="$framework/$name"; break ;; esac
 done
 [[ -f "$libobs" ]] || { echo 'libOBS framework missing in official app'; exit 3; }
-lipo -verify_arch "$arch" "$libobs"
+lipo "$libobs" -verify_arch "$arch"
 bundle_id=io.github.chech0x.obs-lan-interpreter
 payload="$work/root"
 plug="$payload/Library/Application Support/obs-studio/plugins/obs-lan-interpreter.plugin"
