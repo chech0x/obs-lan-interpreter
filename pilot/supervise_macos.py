@@ -173,7 +173,8 @@ def local_transport_check(url, token):
 
 def live(args):
     import fcntl
-    from native_argos import import_engine, maintain, supported
+    from native_argos import import_engine, maintain, supported, verified
+    from argos_overlay import cached, publish
     from native_voice import provision_voice
     import qrcode
     root = args.runtime.resolve()
@@ -242,24 +243,39 @@ def live(args):
         if voice is None or stop.is_set():
             return
         models.mkdir(exist_ok=True, mode=0o700)
-        argos = state / "argos-v1" / "argos-es-en-1.9" if supported() else None
+        wheels = root / "bootstrap/arm64-argos-extra.lock"
+        overlay = state / "argos-overlay" if wheels.is_file() else None
+        argos = state / "argos-v1" / "argos-es-en-1.9" if overlay is not None or supported() else None
         monitor = None
         if argos is not None:
             def argos_status(directory, value):
                 status(directory, value, "argos")
+            def check_prepared(model):
+                if not verified(model):
+                    return False
+                if overlay is not None:
+                    site = cached(overlay, wheels)
+                    if site is None or stop.is_set():
+                        return False
+                    publish(work, site)  # Cold path smoked imports before its atomic cache commit.
+                return True
+            def launch_optional(stage):
+                argv = [sys.executable, "-E", "-s", "-B",
+                        Path(__file__).with_name("native_argos.py"), argos, stage]
+                if overlay is not None:
+                    argv += ["--overlay", overlay, "--wheel-lock", wheels]
+                return launch(argv, {}, "argos.log")
             def prepare_optional():
+                if overlay is None:
+                    try:
+                        import_engine()
+                    except (ImportError, OSError):
+                        argos_status(work, "unsupported")
+                        return
                 try:
-                    import_engine()
-                except (ImportError, OSError):
-                    argos_status(work, "unsupported")
-                    return
-                try:
-                    maintain(work, argos, stop.is_set,
-                             lambda stage: launch([sys.executable, "-E", "-s", "-B",
-                                                    Path(__file__).with_name("native_argos.py"),
-                                                    argos, stage], {}, "argos.log"),
-                             stop_child, stop.wait, argos_status)
-                except OSError:
+                    maintain(work, argos, stop.is_set, launch_optional, stop_child, stop.wait,
+                             argos_status, validate=check_prepared)
+                except (OSError, ValueError):
                     argos_status(work, "failed")
             monitor = threading.Thread(target=prepare_optional, daemon=True, name="optional-argos")
             monitor.start()
@@ -277,6 +293,7 @@ def live(args):
             if monitor is not None:
                 monitor.join(timeout=4.5)
             (work / "argos-ready").unlink(missing_ok=True)
+            (work / "argos-overlay").unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

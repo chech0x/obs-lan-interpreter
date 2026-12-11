@@ -15,12 +15,32 @@ static void verify(void *unused,obs_source_t *source,const struct audio_data *a,
     passed=!muted&&a->data[0]&&a->frames==expected_count&&!memcmp(a->data[0],expected,a->frames*sizeof(float));
 }
 #ifdef OBS_LAN_FIXTURE_STAGED_FEED
-static bool phase_ready(const char *directory, unsigned phase) {
+static bool fixture_marker(const char *directory, const char *name) {
+    char path[4096];
+    int size = snprintf(path, sizeof(path), "%s/%s", directory, name);
+    if (size < 0 || (size_t)size >= sizeof(path)) return false;
+    FILE *marker = fopen(path, "rb");
+    if (!marker) return false;
+    fclose(marker);
+    return true;
+}
+
+static bool phase_ready(const char *directory, unsigned phase, obs_source_t *filter) {
     char marker[4096];
     int length = snprintf(marker, sizeof(marker), "%s/feed-%u", directory, phase);
     if (length < 0 || (size_t)length >= sizeof(marker)) return false;
-    const uint64_t deadline = os_gettime_ns() + 360000000000ull;
+    const uint64_t deadline = os_gettime_ns() + 400000000000ull;
+    bool requested_argos = false;
     while (os_gettime_ns() < deadline) {
+        if (!requested_argos && phase == 2 && fixture_marker(directory, "click-argos")) {
+            obs_properties_t *props = obs_source_properties(filter);
+            obs_property_t *button = props ? obs_properties_get(props, "prepare_argos") : NULL;
+            if (button && obs_property_visible(button)) {
+                obs_property_button_clicked(button, filter);
+                requested_argos = true;
+            }
+            if (props) obs_properties_destroy(props);
+        }
         FILE *f = fopen(marker, "rb");
         if (f) { fclose(f); return true; }
         os_sleep_ms(50);
@@ -102,11 +122,26 @@ int main(int argc,char **argv){
     float samples[480];
     for (unsigned phase = 1; phase <= repeats; ++phase) {
 #ifdef OBS_LAN_FIXTURE_STAGED_FEED
-        if (!phase_ready(argv[4], phase)) return 17;
+        if (!phase_ready(argv[4], phase, filter)) return 17;
         obs_properties_t *live = obs_source_properties(filter);
         obs_property_t *ready = live ? obs_properties_get(live, "radio_status") : NULL;
         bool active = ready && strstr(obs_property_description(ready), "Radio activa");
         bool qr = live && obs_properties_get(live, "radio_qr");
+        if (phase == 2 && fixture_marker(argv[4], "select-argos")) {
+            obs_property_t *engine = live ? obs_properties_get(live, "translation_engine") : NULL;
+            bool offered = false;
+            for (size_t n = 0; engine && n < obs_property_list_item_count(engine); ++n)
+                if (!strcmp("argos", obs_property_list_item_string(engine, n))) offered = true;
+            if (!offered) {
+                if (live) obs_properties_destroy(live);
+                return 21;
+            }
+            obs_data_t *selected = obs_source_get_settings(filter);
+            obs_data_set_string(selected, "translation_engine", "argos");
+            obs_source_update(filter, selected);
+            obs_data_release(selected);
+            puts("OBS settings selected Argos ES to EN");
+        }
         if (live) obs_properties_destroy(live);
         if (!active || !qr) return 19;
         rewind(in);

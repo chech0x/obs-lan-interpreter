@@ -2,12 +2,14 @@
 import argparse
 from importlib.metadata import PackageNotFoundError, version
 import os
+import sys
 from pathlib import Path
 import tempfile
 import time
 
 from argos_assets import FILES, install, ready
 from mac_assets import matches
+from argos_overlay import prepare as prepare_overlay
 
 DEPENDENCIES = {"ctranslate2": "4.9.2", "sacremoses": "0.1.1", "subword-nmt": "0.3.8"}
 HASHES = {
@@ -48,8 +50,10 @@ def ready_for_worker(model, marker=None):
                 (not marker or Path(marker).is_file()))
 
 
-def prepare(model, stage):
+def prepare(model, stage, overlay=None, wheel_lock=None):
     """Stage the verified model off to the side, then publish its whole tree."""
+    if overlay is not None:
+        sys.path.append(str(prepare_overlay(overlay, wheel_lock, stage)))
     if not supported():
         raise RuntimeError("Pinned optional Argos dependencies are absent")
     # Verify native imports before spending bandwidth.
@@ -117,5 +121,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("model", type=Path)
     parser.add_argument("stage", type=Path)
+    parser.add_argument("--overlay", type=Path)
+    parser.add_argument("--wheel-lock", type=Path)
     args = parser.parse_args()
-    prepare(args.model, args.stage)
+    if (args.overlay is None) != (args.wheel_lock is None):
+        parser.error("Overlay requires a pinned wheel lock")
+    prepare(args.model, args.stage, args.overlay, args.wheel_lock)

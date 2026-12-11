@@ -27,7 +27,7 @@ class PackageLayout(unittest.TestCase):
             CFBundleIdentifier=IDENTIFIER, CFBundleExecutable="obs-lan-interpreter",
             CFBundleShortVersionString="0.0.1", CFBundleVersion="0.0.1", CFBundlePackageType="BNDL")))
         for name in ("python/bin/python3.12", "pilot", "scripts/native_voice.py",
-                     "scripts/supervise_macos.py", "scripts/worker_macos.py", "scripts/native_argos.py"):
+                     "scripts/supervise_macos.py", "scripts/worker_macos.py", "scripts/native_argos.py", "scripts/argos_overlay.py"):
             path = self.runtime / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.touch()

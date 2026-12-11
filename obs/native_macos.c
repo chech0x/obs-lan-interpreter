@@ -25,7 +25,7 @@ static int writer = -1;
 static char run[PATH_MAX], settings[PATH_MAX], beat[PATH_MAX], model[PATH_MAX];
 static char radio[PATH_MAX], show[PATH_MAX], native_log[PATH_MAX], argos[PATH_MAX];
 static char voice_retry[PATH_MAX], argos_request[PATH_MAX], argos_state[PATH_MAX];
-static const char argos_available[] = "Argos ES a EN: opcional, descarga de 285 MB";
+static const char argos_available[] = "Argos ES a EN: opcional, descarga del modelo y sus dependencias";
 static const char argos_failed[] = "Argos: no se pudo preparar; Whisper sigue activo";
 static const char voice_error[] = "Radio: no se pudo preparar la voz inglesa";
 #ifdef OBS_LAN_THIN_COMPANION

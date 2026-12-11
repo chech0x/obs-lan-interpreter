@@ -107,7 +107,7 @@ if [[ -n "$native_payload" || "$thin_pkg" == 1 ]]; then
         ditto "$native_payload" "$native"
     fi
     mkdir -p "$native/scripts"
-    cp pilot/{worker_macos.py,worker.py,settings_contract.py,speech_gate.py,mac_assets.py,mac_translation.py,mac_argos.py,argos_assets.py,mac_model_state.py,supervise_macos.py,native_voice.py,native_argos.py,wav_packet.py,MACOS-NOTICES.md} "$native/scripts/"
+    cp pilot/{worker_macos.py,worker.py,settings_contract.py,speech_gate.py,mac_assets.py,mac_translation.py,mac_argos.py,argos_assets.py,mac_model_state.py,supervise_macos.py,native_voice.py,native_argos.py,argos_overlay.py,wav_packet.py,MACOS-NOTICES.md} "$native/scripts/"
     lipo "$native/pilot" -verify_arch arm64
     if [[ "$thin_pkg" != 1 ]]; then
     [[ -x "$native/python/bin/python3.12" ]]

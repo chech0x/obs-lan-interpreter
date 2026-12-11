@@ -21,6 +21,7 @@ from mac_assets import FILES, fetch_one
 from mac_model_state import Coordinator, publish_to
 from mac_translation import translate
 from native_argos import ready_for_worker
+from argos_overlay import activate
 from wav_packet import PcmWavLimitError, wav_packet
 from speech_gate import speech_fraction, has_speech, boilerplate
 
@@ -67,6 +68,7 @@ def main():
         if argos is None:
             if not argos_assets:
                 raise RuntimeError("Argos model is not installed")
+            activate(argos_marker)
             from mac_argos import ArgosTextTranslator
             argos = ArgosTextTranslator(argos_assets)
         return argos(original)

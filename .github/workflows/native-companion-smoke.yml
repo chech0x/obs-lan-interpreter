@@ -15,6 +15,11 @@ on:
         type: boolean
         default: false
 
+      with_thin_argos:
+        description: Verify optional Argos on the thin PKG, cold and warm offline
+        type: boolean
+        default: false
+
 permissions:
   contents: read
 
@@ -40,12 +45,13 @@ jobs:
       # No artifact upload or publishing. The staging script deletes its scratch.
 
   thin-runtime-smoke:
-    if: ${{ inputs.with_thin || github.ref == 'refs/heads/test/interpreter-thin-smoke' }}
+    if: ${{ inputs.with_thin || inputs.with_thin_argos || github.ref == 'refs/heads/test/interpreter-thin-smoke' }}
     runs-on: macos-26
     timeout-minutes: 35
     env:
       OBS_LAN_CI_NATIVE_SMOKE: '1'
       OBS_LAN_CI_NATIVE_THIN_ONLY: '1'
+      OBS_LAN_CI_NATIVE_THIN_ARGOS: ${{ inputs.with_thin_argos && '1' || '0' }}
       RUSTUP_TOOLCHAIN: '1.100.1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

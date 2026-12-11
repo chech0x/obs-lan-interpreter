@@ -49,7 +49,7 @@ def listen_closed(number):
         return probe.connect_ex(("127.0.0.1", number)) != 0
 
 
-def exercise(exe, pkg_plugin, scratch, voice, weights, *, mode="bundled"):
+def exercise(exe, pkg_plugin, scratch, voice, weights, *, mode="bundled", argos=False):
     import numpy as np
     import qrcode
     root = scratch / "isolated-home"
@@ -135,7 +135,7 @@ def exercise(exe, pkg_plugin, scratch, voice, weights, *, mode="bundled"):
                         state = json.load(r)
                     return state.get("state") == "ready" and state.get("active") == "base"
 
-                def check_packet(phase):
+                def check_packet(phase, engine="whisper"):
                     with opener.open(listening + "/stream" + query, timeout=7) as stream:
                         assert stream.headers.get_content_type() == "text/event-stream"
                         (controls/f"feed-{phase}").touch()
@@ -147,7 +147,7 @@ def exercise(exe, pkg_plugin, scratch, voice, weights, *, mode="bundled"):
                                 continue
                             packet = json.loads(line[6:])
                             assert (packet["source_lang"], packet["target_lang"],
-                                    packet["translation_engine"]) == ("es", "en", "whisper")
+                                    packet["translation_engine"]) == ("es", "en", engine)
                             assert any(token in packet["es"].lower() for token in ("familia", "prueba"))
                             assert any(token in packet["en"].lower() for token in ("family", "test", "radio"))
                             assert packet["codec"] == "pcm-wav"
@@ -181,10 +181,35 @@ def exercise(exe, pkg_plugin, scratch, voice, weights, *, mode="bundled"):
                 until("Replacement transport did not restore model readiness", ready)
                 assert (run/"test-url").read_text(encoding="ascii") == url
                 assert hashlib.sha256((run/"qr.png").read_bytes()).digest() == qr_sha
-                check_packet(2)
+                if argos:
+                    worker = int((run/"worker-2").read_text())
+                    assert not gone(worker)
+                    if mode == "thin-cold":
+                        assert not (run/"argos-ready").exists()
+                        (controls/"click-argos").touch()  # The real filter property callback posts request.
+                    until("Optional Argos did not establish a verified model and overlay",
+                          (run/"argos-ready").is_file, seconds=260 if mode == "thin-cold" else 30)
+                    assert not gone(worker) and int((run/"worker-2").read_text()) == worker
+                    assert ready(), "Whisper/radio did not remain active during preparation"
+                    assert (run/"test-url").read_text(encoding="ascii") == url
+                    assert hashlib.sha256((run/"qr.png").read_bytes()).digest() == qr_sha
+                    site = Path((run/"argos-overlay").read_text()).resolve(strict=True)
+                    assert site.is_relative_to((state/"argos-overlay").resolve(strict=True))
+                    overlay_summary = site.parent/"payload.json"
+                    fingerprint = (str(site), hashlib.sha256(overlay_summary.read_bytes()).hexdigest(),
+                                   overlay_summary.stat().st_mtime_ns)
+                    receipt = scratch/"thin-argos-cache.json"
+                    if mode == "thin-cold":
+                        receipt.write_text(json.dumps(fingerprint))
+                    else:
+                        assert json.loads(receipt.read_text()) == list(fingerprint), "Warm reinstalled Argos"
+                    (controls/"select-argos").touch()  # Actual filter sets its settings.
+                check_packet(2, engine="argos" if argos else "whisper")
                 assert owner.wait(timeout=30) == 0
                 report = fixture_log.read_text(errors="replace")
                 assert "0 mismatched block(s)" in report and "OBS original verified:" in report
+                if argos:
+                    assert "OBS settings selected Argos ES to EN" in report
                 assert not (run/"ready").exists() and not (run/"qr.png").exists()
                 assert json.loads((run/"radio.json").read_text())["state"] == "stopped"
                 pids = [int((run/f"{kind}-{n}").read_text()) for kind in ("radio","worker") for n in (1,2)]
@@ -214,7 +239,8 @@ if __name__ == "__main__":
     paths = tuple(map(Path, sys.argv[1:6]))
     thin = sys.argv[6:] == ["1"]
     if thin:
-        exercise(*paths, mode="thin-cold")
-        exercise(*paths, mode="thin-warm")
+        argos = os.environ.get("OBS_LAN_CI_NATIVE_THIN_ARGOS") == "1"
+        exercise(*paths, mode="thin-cold", argos=argos)
+        exercise(*paths, mode="thin-warm", argos=argos)
     else:
         exercise(*paths)

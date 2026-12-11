@@ -53,3 +53,16 @@ route. No signing, notarization, physical Mac or phone playback was tested.
 
 Local stock-shell integrity and POSIX owner fixtures: test_bootstrap.sh and
 test_owner.py.
+
+
+### Thin Argos test candidate
+
+Base thin mode downloads no Argos wheels or weights. The opt-in filter action
+downloads and hash-verifies nine audited wheels in an owned helper, installs
+them offline into a separate versioned site overlay, tests pinned imports from
+that overlay, and then verifies the separately downloaded model. It announces
+the path only after both are intact. The live base Python stays unchanged.
+For native testing choose with_thin_argos. The scratch harness exercises the
+actual filter button and selection from fresh state, asserts an English WAV
+with translation_engine=argos, and reruns warm with external proxies closed.
+This has not been physically tested on an M2. No wheel or weight is shipped.

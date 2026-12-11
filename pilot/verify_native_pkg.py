@@ -41,7 +41,7 @@ def verify(expanded, version, *, thin=False):
     components = ("bootstrap-owner", "bootstrap/runtime-bootstrap.sh", "bootstrap/bootstrap_lib.sh",
                   "bootstrap/arm64-wav-runtime.lock") if thin else ("python/bin/python3.12",)
     for relative in (*components, "pilot", "scripts/native_voice.py",
-                     "scripts/supervise_macos.py", "scripts/worker_macos.py", "scripts/native_argos.py"):
+                     "scripts/supervise_macos.py", "scripts/worker_macos.py", "scripts/native_argos.py", "scripts/argos_overlay.py"):
         assert (runtime / relative).is_file(), f"Missing relocatable payload: {relative}"
     if thin:
         assert not (runtime / "python").exists(), "Thin package unexpectedly redistributed CPython"
