@@ -1,4 +1,7 @@
 #ifdef _WIN32
+#if defined(_WIN32) && defined(OBS_LAN_WINDOWS_DOCK)
+#include "panel-windows.h"
+#endif
 #include <winsock2.h>
 #include <windows.h>
 #include <process.h>
@@ -96,6 +99,9 @@ static bool native_argos_prepare_button(obs_properties_t *props, obs_property_t 
 }
 
 void obs_module_unload(void) {
+#if defined(_WIN32) && defined(OBS_LAN_WINDOWS_DOCK)
+    lan_windows_panel_remove();
+#endif
     lan_native_stop();
 }
 #endif
@@ -588,5 +594,8 @@ MODULE_EXPORT bool lan_capture_take(obs_source_t *filter, struct lan_block *out)
 }
 bool obs_module_load(void) {
     obs_register_source(&capture_filter);
+#if defined(_WIN32) && defined(OBS_LAN_WINDOWS_DOCK)
+    lan_windows_panel_install();
+#endif
     return true;
 }

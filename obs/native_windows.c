@@ -131,6 +131,16 @@ cleanup:
     return ok;
 }
 
+#ifdef OBS_LAN_WINDOWS_DOCK
+bool lan_windows_private_dir(wchar_t *out, size_t cap) {
+    AcquireSRWLockShared(&lock);
+    bool ok = out && cap && run_dir[0] && child &&
+        WaitForSingleObject(child, 0) == WAIT_TIMEOUT && wcscpy_s(out, cap, run_dir) == 0;
+    ReleaseSRWLockShared(&lock);
+    return ok;
+}
+#endif
+
 const char *lan_native_path(const char *name) {
     if (!strcmp(name,"OBS_LAN_PILOT_SETTINGS")) return setting;
     if (!strcmp(name,"OBS_LAN_PILOT_READY")) return ready;

@@ -274,10 +274,15 @@ def live(args):
             observer=threading.Thread(target=argos_monitor,args=(work,optional,stop),
                                       kwargs={"fixture":fixture},daemon=True)
             observer.start()
+        def write_listener(url, qr_path):
+            qrcode.make(url).save(qr_path)
+            partial = work / "listen-url.new"
+            partial.write_text(url + "\n", encoding="ascii")
+            partial.replace(work / "listen-url")
         try:
             run(work,host,ip,key,optional[0] if optional else None,runtime/"pilot.exe",Path(sys.executable),
                 Path(__file__).with_name("worker_macos.py"),models,voice,stop.is_set,launch,
-                local_transport_check,lambda radio: radio.stop(),lambda url,path:qrcode.make(url).save(path),
+                local_transport_check,lambda radio: radio.stop(),write_listener,
                 os.startfile,stop.wait,pcm_wav=True,external_links=links,pcm_port=pcm,
                 announce=False,argos_dynamic=True)
         finally:
@@ -287,6 +292,8 @@ def live(args):
             (work/"argos-ready").unlink(missing_ok=True)
             (work/"argos-overlay").unlink(missing_ok=True)
             (work/"test-url").unlink(missing_ok=True)
+            (work/"listen-url").unlink(missing_ok=True)
+            (work/"listen-url.new").unlink(missing_ok=True)
 
 
 

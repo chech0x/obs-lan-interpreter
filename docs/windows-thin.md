@@ -26,3 +26,11 @@ ni autoriza publicar o distribuir un candidato. Resguarda el ZIP, sus fuentes
 y los dos SHA-256 de la misma ejecución. El proyecto usa GPL-3.0-o-posterior;
 consulta LICENSE y el aviso de Rust. OBS y los componentes descargados aparte
 no forman parte del ZIP y conservan sus licencias.
+
+## Panel de radio
+En OBS 33 para Windows abre **Paneles → OBS LAN Interpreter**. Arrastra la
+barra del panel fuera de OBS para dejarlo flotando o vuelve a acoplarlo.
+Muestra el estado de la radio y el modelo confirmado de Whisper. El QR y
+el enlace privado por IP aparecen solo cuando la radio está disponible.
+El panel no activa por sí solo el micrófono ni modifica la salida de OBS:
+añade el filtro LAN Interpreter a la fuente que quieras traducir.

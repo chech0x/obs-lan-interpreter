@@ -50,7 +50,29 @@ try {
         $inputs += '/DOBS_LAN_BUNDLED_COMPANION=1',(Join-Path $PSScriptRoot 'native_windows.c')
     }
     if ($NativeFixture) { $inputs += '/DOBS_LAN_NATIVE_WINDOWS_TEST=1' }
-    & cl.exe /nologo /std:c11 /experimental:c11atomics /MD /O2 /LD $inc $local @inputs obs-import.lib /link "/OUT:$module"
+    $dockLink = @()
+    if ($NativeThin -or $NativeFixture) {
+        $qtArchive = & python -B (Join-Path $project 'scripts/fetch_obs.py') windows-qt6-x64
+        if ($LASTEXITCODE) { throw 'Official OBS Qt SDK fetch failed' }
+        $qtSdk = Join-Path $lab 'qt-sdk-6.11.1'
+        if (!(Test-Path -LiteralPath (Join-Path $qtSdk 'lib/Qt6Widgets.lib'))) {
+            & python -B (Join-Path $project 'scripts/extract_obs_qt.py') $qtArchive $qtSdk
+            if ($LASTEXITCODE) { throw 'Failed preparing pinned Qt headers and imports' }
+        }
+        $qtIncludes = @('include','include/QtCore','include/QtGui','include/QtWidgets') |
+            ForEach-Object { "/I" + (Join-Path $qtSdk $_) }
+        $qtImports = @('Qt6Widgets.lib','Qt6Gui.lib','Qt6Core.lib') |
+            ForEach-Object { Join-Path $qtSdk "lib/$_" }
+        & cl.exe /nologo /utf-8 /std:c++17 /Zc:__cplusplus /permissive- /EHsc /MD /O2 /c @qtIncludes (Join-Path $PSScriptRoot 'panel-windows.cpp') /Fointerpreter-dock.obj
+        if ($LASTEXITCODE) { throw 'OBS Interpreter dock compile failed' }
+        $inputs += '/DOBS_LAN_WINDOWS_DOCK=1','interpreter-dock.obj'
+        $dockLink = $qtImports
+        if ($NativeThin) {
+            & cl.exe /nologo /utf-8 /std:c++17 /Zc:__cplusplus /permissive- /EHsc /MD /O2 @qtIncludes (Join-Path $PSScriptRoot 'smoke-panel-windows.cpp') interpreter-dock.obj @qtImports /link /OUT:smoke-panel-windows.exe
+            if ($LASTEXITCODE) { throw 'Native floating dock test build failed' }
+        }
+    }
+    & cl.exe /nologo /std:c11 /experimental:c11atomics /MD /O2 /LD $inc $local @inputs obs-import.lib @dockLink /link "/OUT:$module"
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $headers = & dumpbin.exe /headers $module
     if ($LASTEXITCODE -ne 0 -or !($headers -match '8664 machine \(x64\)')) { throw 'Plugin is not x64' }
@@ -93,7 +115,7 @@ try {
         $compiler = (Get-Item -LiteralPath (Get-Command cl.exe).Source).VersionInfo.FileVersion
         $hostObs = Get-Item -LiteralPath (Join-Path $bin 'obs.dll')
         $record = [ordered]@{cl=$compiler; host_libobs_version=$hostObs.VersionInfo.FileVersion; mode='private-no-fixture';
-            sdk=$version; flags=@('/std:c11','/experimental:c11atomics','/MD','/O2','/LD','OBS_LAN_BUNDLED_COMPANION=1');
+            sdk=$version; qt_sdk='6.11.1; dynamic imports from OBS installation'; flags=@('/std:c11','/experimental:c11atomics','/MD','/O2','/LD','OBS_LAN_BUNDLED_COMPANION=1','OBS_LAN_WINDOWS_DOCK=1');
             host_libobs_sha256=(Get-FileHash -LiteralPath $hostObs.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}
         $record | ConvertTo-Json -Compress | Set-Content -LiteralPath 'thin-build.json' -Encoding ASCII
     }
