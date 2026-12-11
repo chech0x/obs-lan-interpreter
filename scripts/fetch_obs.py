@@ -23,7 +23,7 @@ def fetch(target):
     if path.exists() and sha256(path) == artifact["sha256"]:
         return path
     pending = path.with_suffix(path.suffix + ".part")
-    url = f"https://github.com/obsproject/obs-studio/releases/download/{MANIFEST['version']}/{path.name}"
+    url = artifact.get("url") or f"https://github.com/obsproject/obs-studio/releases/download/{MANIFEST['version']}/{path.name}"
     try:
         subprocess.run(
             ["curl", "--fail", "--silent", "--show-error", "--location", "--retry", "3",

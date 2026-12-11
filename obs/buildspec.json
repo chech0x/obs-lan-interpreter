@@ -1,6 +1,11 @@
 {
   "version": "33.1.0-beta1",
   "assets": {
+    "macos-deps": {
+      "file": "macos-deps-2026-10-23-universal.tar.xz",
+      "sha256": "6ded92c5d97f1d1b5effa07be13cc9f539826aa9c65013a15872328e39acffbf",
+      "url": "https://github.com/obsproject/obs-deps/releases/download/2026-10-23/macos-deps-2026-10-23-universal.tar.xz"
+    },
     "source": {
       "file": "OBS-Studio-33.1.0-beta1-Sources.tar.gz",
       "sha256": "61919cfcc5866bda225aa756ab3f75585a719538f19a1bbd0ccb9b287073d588"

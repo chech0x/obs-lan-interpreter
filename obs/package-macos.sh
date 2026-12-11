@@ -23,7 +23,14 @@ trap cleanup EXIT
 mkdir -p "$mount" "$work/source" dist
 top="obs-studio-$version-sources"
 tar -xzf "$archive" -C "$work/source" "$top/libobs"
-includes=(-I"$work/source/$top/libobs" -Iobs)
+# Match the prebuilt dependencies pinned in OBS's own CMakePresets.json.
+deps="$(python3 scripts/fetch_obs.py macos-deps)"
+mkdir -p "$work/deps"
+tar -xJf "$deps" -C "$work/deps"
+simde_header="$(find "$work/deps" -type f -path '*/simde/x86/sse2.h' -print -quit)"
+[[ -n "$simde_header" ]] || { echo 'Pinned OBS deps are missing the SIMDe headers'; exit 3; }
+simde_include="$(dirname "$(dirname "$(dirname "$simde_header")")")"
+includes=(-I"$work/source/$top/libobs" -I"$simde_include" -Iobs)
 hdiutil attach "$dmg" -mountpoint "$mount" -readonly -nobrowse >/dev/null
 mounted=1
 apps=("$mount"/*.app)
