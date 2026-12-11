@@ -68,6 +68,7 @@ def build(work, resources, libobs_source, simde_source):
         "clang_version": command("xcrun", "clang", "--version").decode().splitlines()[0],
         "obs_buildspec": assets,
         "libobs_receipt": "External host-provided framework; not redistributed",
+        "qt_receipt": "QtCore, QtGui, QtWidgets linked from the pinned host OBS; Qt SDK is build-only and not redistributed",
         "third_party_runtime": "Fetched after installation; not part of this PKG",
     }
     with source.open("xb") as stream, gzip.GzipFile(fileobj=stream, mode="wb", mtime=0, filename="") as gz, \

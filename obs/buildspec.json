@@ -21,6 +21,11 @@
     "macos-arm64": {
       "file": "OBS-Studio-33.1.0-beta1-macOS-Apple.dmg",
       "sha256": "b68eb9b886cd220b766ef24ee1321601e41993d22e012ccd113cb6fc38e88c14"
+    },
+    "macos-qt6": {
+      "file": "macos-deps-qt6-2026-10-23-universal.tar.xz",
+      "sha256": "b216560cea8497207f9fc350c713716fb84aec6b973bb0ff8ac6add7734abad5",
+      "url": "https://github.com/obsproject/obs-deps/releases/download/2026-10-23/macos-deps-qt6-2026-10-23-universal.tar.xz"
     }
   }
 }

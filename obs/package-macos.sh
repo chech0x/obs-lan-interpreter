@@ -163,7 +163,39 @@ PY
     native_flags+=(-DOBS_LAN_BUNDLED_COMPANION=1)
     native_sources+=(obs/native_macos.c)
 fi
-clang -std=c11 -arch "$arch" -mmacosx-version-min=13.0 -O2 -bundle "${includes[@]}" "${native_flags[@]}" "${native_sources[@]}" "$libobs" -o "$bin"
+qt_ids=()
+if [[ "$thin_pkg" == 1 ]]; then
+    # Headers come from the version-matched upstream SDK; links come only from the host app.
+    qt_archive="$(python3 scripts/fetch_obs.py macos-qt6)"
+    mkdir -p "$work/qt-sdk"
+    tar -xJf "$qt_archive" -C "$work/qt-sdk"
+    qt_core="$(find "$work/qt-sdk" -type d -name QtCore.framework -print -quit)"
+    [[ -n "$qt_core" ]] || { echo 'No QtCore.framework in pinned OBS Qt SDK' >&2; exit 6; }
+    qt_root="$(dirname "$qt_core")"
+    qt_headers=()
+    qt_links=()
+    for qt in QtCore QtGui QtWidgets; do
+        headers="$(find "$qt_root/$qt.framework/Versions" -type d -name Headers -print -quit)"
+        [[ -n "$headers" && -f "$frameworks/$qt.framework/$qt" ]]
+        qt_headers+=(-I"$headers")
+        qt_binary="$frameworks/$qt.framework/$qt"
+        lipo "$qt_binary" -verify_arch "$arch"
+        qt_links+=("$qt_binary")
+        id="$(otool -D "$qt_binary" | sed -n '2p')"
+        [[ "$id" == @rpath/"$qt.framework"/Versions/*/"$qt" ]]
+        qt_ids+=("$id")
+    done
+    native_objects=()
+    for source in "${native_sources[@]}"; do
+        object="$work/$(basename "$source" .c).o"
+        clang -std=c11 -arch "$arch" -mmacosx-version-min=14.0 -O2 "${includes[@]}"             "${native_flags[@]}" -DOBS_LAN_MAC_DOCK=1 -c "$source" -o "$object"
+        native_objects+=("$object")
+    done
+    clang++ -std=c++17 -arch "$arch" -mmacosx-version-min=14.0 -O2 -F"$qt_root" "${qt_headers[@]}"         -c obs/panel-macos.cpp -o "$work/panel-macos.o"
+    clang++ -arch "$arch" -mmacosx-version-min=14.0 -bundle "${native_objects[@]}"         "$work/panel-macos.o" "$libobs" "${qt_links[@]}" -o "$bin"
+else
+    clang -std=c11 -arch "$arch" -mmacosx-version-min=13.0 -O2 -bundle "${includes[@]}" "${native_flags[@]}" "${native_sources[@]}" "$libobs" -o "$bin"
+fi
 if [[ "$(lipo -archs "$bin")" != "$arch" ]]; then echo 'Wrong plugin architecture' >&2; exit 4; fi
 otool -L "$bin"
 libid="$(otool -D "$libobs" | sed -n '2p')"
@@ -173,6 +205,11 @@ if [[ "$thin_receipt" == 1 ]]; then
     otool -L "$bin" | tail -n +2 | awk '{print $1}' > "$work/plugin-links"
     while IFS= read -r linked; do
         if [[ "$linked" != "$libid" && "$linked" != /usr/lib/* && "$linked" != /System/Library/* ]]; then
+            allowed=0
+            for expected in "${qt_ids[@]}"; do
+                if [[ "$linked" == "$expected" ]]; then allowed=1; break; fi
+            done
+            if [[ "$allowed" == 1 ]]; then continue; fi
             echo "Undeclared native plugin linkage: $linked" >&2
             exit 6
         fi
@@ -242,6 +279,12 @@ if [[ "$native_pkg_smoke" == 1 ]]; then
     OBS_LAN_NATIVE_CAPTURE_ONLY=1 "$work/smoke" "$extracted_bin" "$extracted_resources" "$extracted_runtime"
     if [[ "$thin_pkg" == 1 ]]; then
         lipo "$extracted_runtime/bootstrap-owner" -verify_arch arm64
+        minimal="$(find "$work/qt-sdk" -name libqminimal.dylib -print -quit)"
+        [[ -n "$minimal" ]] || { echo 'Pinned Qt SDK lacks the minimal platform; will not use a desktop.' >&2; exit 6; }
+        lipo "$minimal" -verify_arch "$arch"
+        clang++ -std=c++17 -arch "$arch" -mmacosx-version-min=14.0 -O2 -F"$qt_root"             "${qt_headers[@]}" "${includes[@]}" obs/smoke-panel-macos.cpp "$libobs" "${qt_links[@]}"             "-Wl,-rpath,$frameworks" -Wl,-export_dynamic -o "$work/smoke-panel"
+        mkdir -p "$work/panel-home"
+        env HOME="$work/panel-home" QT_QPA_PLATFORM=minimal QT_QPA_PLATFORM_PLUGIN_PATH="$(dirname "$minimal")"             OBS_LAN_NATIVE_CAPTURE_ONLY=1 /usr/bin/perl -e 'alarm shift; exec @ARGV or die $!'                 25 "$work/smoke-panel" "$extracted_bin" "$extracted_resources"
         echo "Verified scratch-only thin PKG size: $(wc -c < "$out" | tr -d ' ') bytes"
         driver="$OBS_LAN_CI_HOST_PYTHON"
     else

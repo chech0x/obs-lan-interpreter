@@ -1,0 +1,48 @@
+#include <QApplication>
+#include <QDockWidget>
+#include <QMainWindow>
+#include <QPointer>
+#include <QPushButton>
+#include <cstdio>
+#include <cstring>
+namespace { QMainWindow *window; QPointer<QDockWidget> owned; unsigned removed; }
+extern "C" void *obs_frontend_get_main_window(){return window;}
+extern "C" bool obs_frontend_add_dock_by_id(const char *id,const char *title,void *view) {
+    if (!window || owned || std::strcmp(id,"obs_lan_interpreter_radio")) return false;
+    owned=new QDockWidget(QString::fromUtf8(title),window);
+    owned->setObjectName(QString::fromUtf8(id));
+    owned->setWidget(static_cast<QWidget*>(view));
+    window->addDockWidget(Qt::RightDockWidgetArea,owned);
+    return true;
+}
+extern "C" void obs_frontend_remove_dock(const char *id) {
+    if (!owned || std::strcmp(id,"obs_lan_interpreter_radio")) return;
+    window->removeDockWidget(owned);
+    delete owned.data();
+    ++removed;
+}
+#include <obs.h>
+int main(int argc,char **argv) {
+    qInstallMessageHandler([](QtMsgType,const QMessageLogContext &,const QString &s){
+        std::fprintf(stderr,"%s\n",s.toLocal8Bit().constData());
+    });
+    if (argc!=3 || qEnvironmentVariable("QT_QPA_PLATFORM")!="minimal") return 1;
+    QApplication app(argc,argv);
+    QMainWindow testWindow;
+    if (!obs_startup("en-US",nullptr,nullptr)) return 3;
+    window=&testWindow;
+    obs_module_t *module=nullptr;
+    if (obs_open_module(&module,argv[1],argv[2]) || !obs_init_module(module)) return 4;
+    QPointer<QDockWidget> dock=window->findChild<QDockWidget*>("obs_lan_interpreter_radio");
+    if (!dock || !dock->widget()) return 5;
+    auto *copy=dock->findChild<QPushButton*>("listen-copy");
+    if (!copy || copy->isEnabled()) return 6;
+    window->show(); dock->setFloating(true); dock->show();
+    QCoreApplication::processEvents();
+    if (!dock->isWindow() || !dock->isVisible() || !dock->isFloating()) return 7;
+    obs_shutdown();
+    QCoreApplication::processEvents();
+    if (dock || removed!=1) return 8;
+    std::puts("Extracted ARM64 module registered, floated and removed its Qt dock with libOBS via the frontend ABI fixture");
+    return 0;
+}

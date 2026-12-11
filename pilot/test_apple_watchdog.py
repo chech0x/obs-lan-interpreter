@@ -1,5 +1,7 @@
 """Test the watchdog's transport policy independent of Whisper and listeners."""
 import json
+import os
+import stat
 from pathlib import Path
 import tempfile
 import unittest
@@ -72,11 +74,18 @@ class Tests(unittest.TestCase):
                 (work / "ready").write_text("stale")
             if generation > 1:
                 self.assertEqual((work/"qr.png").read_bytes(), b"same QR bytes")
+                link = work / "listen-url"
+                self.assertEqual(link.read_text(), "http://192.168.0.10:8765/?key="+"a"*32+"\n")
+                if os.name != "nt":
+                    self.assertEqual(stat.S_IMODE(link.stat().st_mode), 0o600)
+                self.assertFalse((work/"listen-url.pending").exists())
             return generation == 1 and n >= 4
         with tempfile.TemporaryDirectory() as tmp:
             radios, ads, _, retired, qr = self.session(tmp, stalled)
             self.assertEqual((len(radios), len(ads), len(qr)), (2, 1, 1))
             self.assertEqual(retired, [1, 0, 2])
+            for private in ("qr.png", "listen-url", "listen-url.pending"):
+                self.assertFalse((Path(tmp)/private).exists())
 
     def test_one_transport_miss_does_not_restart(self):
         with tempfile.TemporaryDirectory() as tmp:

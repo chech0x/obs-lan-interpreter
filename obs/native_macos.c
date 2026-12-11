@@ -240,6 +240,16 @@ bool lan_native_qr(void) {
     return true;
 }
 
+bool lan_macos_private_dir(char *out, size_t size) {
+    /* Never wait behind native startup/shutdown on the GUI thread. */
+    if (!out || !size || pthread_mutex_trylock(&lock)) return false;
+    const size_t needed = strlen(run) + 1;
+    bool ok = child > 0 && run[0] && needed <= size;
+    if (ok) memcpy(out, run, needed);
+    pthread_mutex_unlock(&lock);
+    return ok;
+}
+
 void lan_native_stop(void) {
     pthread_mutex_lock(&lock);
     if (writer >= 0) { close(writer); writer = -1; }

@@ -118,6 +118,11 @@ def run(directory, host, ip, key, argos, pilot, python, worker, models, voice,
                     bonjour = launch([DNS, "-R", "OBS LAN Interpreter", "_http._tcp", "local",
                                       str(links.port), "path=/"], {}, "bonjour.log")
                     write_qr(links.ip, directory / "qr.png")
+                    pending = directory / "listen-url.pending"
+                    fd = os.open(pending, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                    with os.fdopen(fd, "w", encoding="ascii") as stream:
+                        stream.write(links.ip + "\n")
+                    pending.replace(directory / "listen-url")
                 status(directory, "ready")
                 failed = stable = 0
                 while not owner_gone():
@@ -156,7 +161,8 @@ def run(directory, host, ip, key, argos, pilot, python, worker, models, voice,
             try:
                 retire()
             finally:
-                (directory / "qr.png").unlink(missing_ok=True)
+                for name in ("qr.png", "listen-url", "listen-url.pending"):
+                    (directory / name).unlink(missing_ok=True)
                 status(directory, "stopped" if owner_gone() else "unavailable")
 
 

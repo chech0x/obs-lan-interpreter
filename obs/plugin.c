@@ -93,7 +93,15 @@ static bool native_argos_prepare_button(obs_properties_t *props, obs_property_t 
     return false;
 }
 
+#ifdef OBS_LAN_MAC_DOCK
+void lan_macos_panel_install(void);
+void lan_macos_panel_remove(void);
+#endif
+
 void obs_module_unload(void) {
+#ifdef OBS_LAN_MAC_DOCK
+    lan_macos_panel_remove();
+#endif
     lan_native_stop();
 }
 #endif
@@ -576,5 +584,8 @@ MODULE_EXPORT bool lan_capture_take(obs_source_t *filter, struct lan_block *out)
 }
 bool obs_module_load(void) {
     obs_register_source(&capture_filter);
+#ifdef OBS_LAN_MAC_DOCK
+    lan_macos_panel_install();
+#endif
     return true;
 }
