@@ -1,3 +1,8 @@
+/* Keep Darwin's POSIX extensions visible under the fixture's strict C flags. */
+#if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
+#define _DARWIN_C_SOURCE 1
+#endif
+
 #include "native_macos.h"
 #include <errno.h>
 #include <fcntl.h>
