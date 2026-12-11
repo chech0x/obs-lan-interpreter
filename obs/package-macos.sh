@@ -5,6 +5,12 @@ cd "$(dirname "$0")/.."
 arch="${1:?x86_64 or arm64 required}"
 asset_version="${2:?package filename version required}"
 [[ "$arch" == x86_64 || "$arch" == arm64 ]] || exit 2
+native_payload="${OBS_LAN_MAC_BUNDLED_RUNTIME:-}"
+if [[ -n "$native_payload" ]]; then
+    [[ "${GITHUB_ACTIONS:-}" == true && "${OBS_LAN_CI_NATIVE_SMOKE:-0}" == 1 && "${OBS_LAN_MAC_TEST_ONLY:-0}" == 1 ]] || {
+        echo 'Native runtime is for test-only CI; no distributable bundle or PKG.' >&2; exit 6;
+    }
+fi
 [[ "$(uname -m)" == "$arch" ]] || { echo 'Runner architecture mismatch' >&2; exit 2; }
 [[ "$asset_version" =~ ^[0-9][A-Za-z0-9._-]{0,128}$ ]] || exit 2
 # Apple bundle/package metadata uses a numeric marketing version, not a suffix.
@@ -62,7 +68,50 @@ cat >"$plug/Contents/Info.plist" <<EOF
 </dict></plist>
 EOF
 plutil -lint "$plug/Contents/Info.plist"
-clang -std=c11 -arch "$arch" -mmacosx-version-min=13.0 -O2 -bundle "${includes[@]}" obs/plugin.c "$libobs" -o "$bin"
+
+native_sources=(obs/plugin.c)
+native_flags=(-DOBS_LAN_NONBUNDLED_COMPANION=1)
+if [[ -n "$native_payload" ]]; then
+    [[ "$arch" == arm64 && -d "$native_payload" ]] || {
+        echo 'The optional bundled companion requires an Apple Silicon payload directory.' >&2; exit 6;
+    }
+    native="$resources/native-runtime"
+    # Build input must be a vetted relocatable runtime, not a venv pointing at a system Python.
+    ditto "$native_payload" "$native"
+    mkdir -p "$native/scripts"
+    cp pilot/{worker_macos.py,worker.py,settings_contract.py,speech_gate.py,mac_assets.py,mac_translation.py,mac_argos.py,argos_assets.py,mac_model_state.py,supervise_macos.py,native_voice.py,MACOS-NOTICES.md} "$native/scripts/"
+    [[ -x "$native/python/bin/python3.12" && -x "$native/pilot" ]]
+    lipo "$native/python/bin/python3.12" -verify_arch arm64
+    lipo "$native/pilot" -verify_arch arm64
+    # Fail before executing the staged runtime if binaries or resources escape the package.
+    python3 - "$native" <<'PY'
+from pathlib import Path
+import sys
+root = Path(sys.argv[1]).resolve()
+for p in root.rglob("*"):
+    if p.is_symlink() and not p.resolve(strict=True).is_relative_to(root):
+        raise ValueError(f"Non-relocatable runtime link: {p.relative_to(root)}")
+    if p.is_dir() and p.suffix in {".app", ".framework"}:
+        raise ValueError(f"Nested bundle requires explicit signing rules: {p.relative_to(root)}")
+PY
+    "$native/python/bin/python3.12" -E -s -B - "$native" <<'PY'
+from pathlib import Path
+import platform, sys
+root = Path(sys.argv[1]).resolve()
+assert platform.machine() == "arm64" and sys.version_info[:2] == (3, 12)
+assert Path(sys.prefix).resolve().is_relative_to(root / "python")
+sys.path.insert(0, str(root / "scripts"))
+from piper_tts import PiperVoice
+from pywhispercpp.model import Model
+import imageio_ffmpeg, qrcode, webrtcvad
+assert Path(imageio_ffmpeg.get_ffmpeg_exe()).resolve().is_relative_to(root)
+from native_voice import checked_voice
+assert checked_voice(root / "voice") is not None
+PY
+    native_flags+=(-DOBS_LAN_BUNDLED_COMPANION=1)
+    native_sources+=(obs/native_macos.c)
+fi
+clang -std=c11 -arch "$arch" -mmacosx-version-min=13.0 -O2 -bundle "${includes[@]}" "${native_flags[@]}" "${native_sources[@]}" "$libobs" -o "$bin"
 if [[ "$(lipo -archs "$bin")" != "$arch" ]]; then echo 'Wrong plugin architecture' >&2; exit 4; fi
 otool -L "$bin"
 libid="$(otool -D "$libobs" | sed -n '2p')"
@@ -75,11 +124,21 @@ fi
 
 codesign_args=(--force --sign "${APPLE_APPLICATION_IDENTITY:--}")
 if [[ -n "${APPLE_APPLICATION_IDENTITY:-}" ]]; then codesign_args+=(--timestamp --options runtime); fi
+
+if [[ -n "$native_payload" ]]; then
+    # Sign the exact Mach-O payload files before sealing the plugin resource tree.
+    while IFS= read -r -d '' binary; do
+        if file -b "$binary" | grep -q 'Mach-O'; then
+            codesign "${codesign_args[@]}" "$binary"
+            codesign --verify --strict "$binary"
+        fi
+    done < <(find "$native" -type f -print0)
+fi
 codesign "${codesign_args[@]}" "$plug"
 codesign --verify --strict "$plug"
 # The host supplies its framework search path. Match it in the headless test.
 clang -std=c11 -arch "$arch" -O2 "${includes[@]}" obs/smoke.c "$libobs" "-Wl,-rpath,$frameworks" -o "$work/smoke"
-"$work/smoke" "$bin" "$resources"
+OBS_LAN_NATIVE_CAPTURE_ONLY=1 "$work/smoke" "$bin" "$resources"
 if [[ "${OBS_LAN_MACOS_LIVE_CHECK:-0}" == 1 ]]; then
     [[ "$arch" == arm64 ]]
     bash pilot/check-macos.sh "$bin" "$resources" "$libobs" "$simde_include" "$work/source/$top/libobs" "$frameworks"

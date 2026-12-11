@@ -1,0 +1,14 @@
+#ifndef LAN_NATIVE_MACOS_H
+#define LAN_NATIVE_MACOS_H
+
+#include <stdbool.h>
+
+/* Apple Silicon-only, in the opt-in native bundle. */
+bool lan_native_start(const char *runtime);
+const char *lan_native_path(const char *name);
+const char *lan_native_status(void);
+bool lan_native_qr(void);
+bool lan_native_argos(void);
+void lan_native_stop(void);
+
+#endif

@@ -1,0 +1,83 @@
+# Native first-use prototype (Apple Silicon only)
+
+This branch is a prototype, not the public release. The Windows and Intel Mac
+packages remain unchanged. No launch agent, login item, terminal command, or
+runtime package installation is needed by a user of the **opt-in prototype
+package** if a compatible runtime is ultimately cleared and bundled. This branch builds only a test bundle in a disposable runner.
+
+- On first creation of the 48 kHz LAN Interpreter filter, OBS launches the
+  private packaged helper with POSIX spawn (not a shell). An already-running
+  manual fixture with OBS_LAN_PILOT=1 is not interfered with.
+- The helper verifies the bundled or cached Piper voice, uses the existing
+  checked model-on-demand state machine, and enables optional verified Argos
+  only when its Python dependencies and either bundled or cached data exist.
+- The private-LAN listener is port 8765, and the PCM input remains loopback
+  8766. Network or bind failure is visible in filter properties, without
+  terminating another listener. The radio is announced only after authenticated
+  HTTP checks. The QR uses the actual LAN IP (not dependent on Bonjour lookup)
+  and stays in a private per-session directory until shutdown.
+- OBS owns a close-on-exec pipe, so ordinary close or unexpected OBS death
+  causes EOF. The companion withdraws Bonjour, signals only its starting child
+  process groups, bounds waits, and deletes its private QR and ready marker.
+  Cutoff is by ownership, not elapsed session time. Hard crashes of the helper
+  still require native OS verification of orphan cleanup.
+- Existing macOS local-network permissions and firewall prompts still apply.
+
+## Build-time contract (not a user prerequisite)
+
+The opt-in build input **OBS_LAN_MAC_BUNDLED_RUNTIME** points at a vetted
+relocatable arm64 runtime directory containing:
+
+- python/bin/python3.12 and its private standard library and wheels;
+- `pilot` (the Rust arm64 release binary built with --locked);
+- `voice/en_US-ljspeech-medium.onnx` and `.onnx.json` (existing SHA-256/size
+  verification, no alternate download);
+- optionally `argos/` with a verified ES→EN asset tree, plus the requisite
+  pinned Python wheels already in the private runtime.
+
+The package build copies the companion scripts, rejects external symlinks,
+tests runtime relocatability, verifies key binary architectures and voice
+integrity, then signs nested Mach-O files before the OBS bundle. This branch
+does **not** provision release CI with that payload. Public release CI needs a trusted
+pinned standalone Python 3.12 arm64 distribution, a locked/hash-checked wheel
+set and associated redistribution notices. Review Piper voice rights and
+FFmpeg GPL/source obligations before shipping binaries. Do not ship this
+prototype before a clean macOS M2 test of load/signed runtime libraries,
+starting OBS normally, first-use Whisper download/progress/error/retry,
+optional Argos, listening from a phone, port conflict, disable/remove-filter
+semantics, OBS close/crash, and repeated restart. Actual signing and
+notarization need the normal Apple release credentials.
+
+The isolated tests run with `python -B pilot/test_native_start.py`. The native
+POSIX pipe integration test can run on a local Unix fixture with
+`python -B pilot/test_native_spawn.py`; it does not load OBS or prove Darwin
+signing, process flags, or permissions. It uses no existing GUI application.
+
+## Private CI recipe
+
+The opt-in manual workflow runs only on native Apple Silicon. It fetches
+[Astral CPython 3.12.16 (2026-12-08)](https://github.com/astral-sh/python-build-standalone/releases/expanded_assets/20261208)
+`aarch64-apple-darwin-install_only`, SHA-256
+`2489be68bae32f9537f3eea1942f975db9dde5d7b75da35e94adca97657e3c90`.
+The test voice, [Piper LJSpeech Medium](https://huggingface.co/rhasspy/piper-voices/blob/v1.0.0/en/en_US/ljspeech/medium/MODEL_CARD),
+has a public-domain training source. The upstream model bytes and config are
+both size- and SHA-256-pinned in `native_voice.py`; only the runner downloads
+them, and no voice file is shipped here. This is not clearance to redistribute
+voice weights: read [Piper’s licensing guidance](https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/LICENSING.md)
+and [the training-chain list](https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/COMMERCIAL_USE.md).
+The experimental native smoke never selects or stages Lessac.
+
+`OBS_LAN_CI_NATIVE_SMOKE=1 bash pilot/check-native-ci.sh` resolves binary wheels
+only against PyPI and records their SHA-256s, installs them offline from that
+wheelhouse, and moves the runtime before testing imported libraries and actual
+Piper/FFmpeg synthesis. The direct dependencies are pinned; transitive hashes
+are an audit log, not yet a lock. Set `OBS_LAN_CI_NATIVE_ARGOS=1` to check the
+optional Argos preparation as well. Afterwards, the runner compiles/signs
+ad hoc and loads the bundle headlessly, with the capture-only override to
+avoid starting a LAN service. Native process fixtures separately verify the
+OBS-owner EOF contract. No PKG, uploads, release, credentials, real user data,
+or microphone are involved.
+
+A signed distributable, real first-use OBS on an M2, phone experience and
+runtime dependency redistribution remain separate go/no-go gates. The usual
+non-native package/ZIP and its existing manual trial paths are unchanged.

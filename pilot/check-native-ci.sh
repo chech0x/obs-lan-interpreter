@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Private validation only: this recipe never creates a release artifact.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[[ "${GITHUB_ACTIONS:-}" == true && "${OBS_LAN_CI_NATIVE_SMOKE:-}" == 1 ]] || {
+    echo 'Opt in on a disposable CI runner with OBS_LAN_CI_NATIVE_SMOKE=1.' >&2
+    exit 2
+}
+[[ "$(uname -s)" == Darwin && "$(uname -m)" == arm64 ]] || {
+    echo 'Requires a native Apple Silicon CI runner.' >&2
+    exit 2
+}
+umask 077
+scratch="$(mktemp -d "${RUNNER_TEMP:?}/obs-native-ci.XXXXXXXX")"
+trap 'rm -rf -- "$scratch"' EXIT
+version='3.12.16'
+stamp='20261208'
+python_sha='2489be68bae32f9537f3eea1942f975db9dde5d7b75da35e94adca97657e3c90'
+archive="$scratch/cpython-arm64.tar.gz"
+url="https://github.com/astral-sh/python-build-standalone/releases/download/$stamp/cpython-$version%2B$stamp-aarch64-apple-darwin-install_only.tar.gz"
+curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 2 --max-time 180 "$url" -o "$archive"
+printf '%s  %s\n' "$python_sha" "$archive" | shasum -a 256 -c -
+mkdir "$scratch/runtime" "$scratch/wheels"
+tar -xzf "$archive" -C "$scratch/runtime"
+python="$scratch/runtime/python/bin/python3.12"
+lipo "$python" -verify_arch arm64
+# Resolve transitive wheels on native CI, record the exact wheels and install offline.
+# This is a test input, not a release dependency lock.
+specs=(-r pilot/mac-requirements.txt certifi==2026.11.20)
+if [[ "${OBS_LAN_CI_NATIVE_ARGOS:-0}" == 1 ]]; then
+    specs+=(-r pilot/mac-argos-requirements.txt)
+fi
+"$python" -E -s -B -m pip --isolated download --only-binary=:all: \
+    --index-url https://pypi.org/simple --dest "$scratch/wheels" "${specs[@]}"
+(cd "$scratch/wheels" && shasum -a 256 ./*.whl | sort)
+"$python" -E -s -B -m pip --isolated install --no-index --find-links "$scratch/wheels" \
+    --only-binary=:all: "${specs[@]}"
+"$python" -E -s -B -m pip --isolated check
+"$python" -E -s -B pilot/native_voice.py "$scratch/runtime/voice"
+if [[ "${OBS_LAN_CI_NATIVE_ARGOS:-0}" == 1 ]]; then
+    "$python" -E -s -B pilot/argos_assets.py "$scratch/argos" --cache "$scratch/argos"
+    mv "$scratch/argos/argos-es-en-1.9" "$scratch/runtime/argos"
+fi
+cargo test --locked --offline
+cargo build --locked --offline --release --bin pilot
+install -m 755 "${CARGO_TARGET_DIR:-target}/release/pilot" "$scratch/runtime/pilot"
+# Run the complete import and inference smoke only after moving the runtime.
+mv "$scratch/runtime" "$scratch/moved runtime"
+runtime="$scratch/moved runtime"
+python="$runtime/python/bin/python3.12"
+"$python" -E -s -B - "$runtime" <<'PY'
+from pathlib import Path
+import io, platform, sys, wave, subprocess
+from piper_tts import PiperVoice
+from pywhispercpp.model import Model
+import imageio_ffmpeg, qrcode, webrtcvad
+assert platform.machine() == "arm64" and sys.version_info[:3] == (3, 12, 16)
+root = Path(sys.argv[1]).resolve()
+assert Path(sys.prefix).resolve().is_relative_to(root)
+sys.path.insert(0, str(Path.cwd() / "pilot"))
+from native_voice import checked_voice
+voice = checked_voice(root / "voice")
+assert voice is not None
+buffer = io.BytesIO()
+with wave.open(buffer, "wb") as audio:
+    PiperVoice.load(voice).synthesize_wav("Local interpreter test.", audio)
+with wave.open(io.BytesIO(buffer.getvalue())) as audio:
+    assert audio.getnframes() > 0 and audio.getnchannels() == 1
+ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+assert Path(ffmpeg).resolve().is_relative_to(root)
+subprocess.run([ffmpeg, "-nostdin", "-v", "error", "-f", "wav", "-i", "pipe:0", "-f", "null", "-"],
+               input=buffer.getvalue(), check=True, timeout=20)
+print("Relocated private CPython and LJSpeech synthesis OK")
+PY
+"$python" -E -s -B pilot/test_native_start.py
+"$python" -E -s -B pilot/test_native_spawn.py
+# Compile/load the native filter but intentionally do not open a radio or build
+# a downloadable PKG. The existing manual pilot validation remains separate.
+OBS_LAN_MAC_BUNDLED_RUNTIME="$runtime" OBS_LAN_MAC_TEST_ONLY=1 OBS_LAN_MACOS_LIVE_CHECK=0 \
+    bash obs/package-macos.sh arm64 0.0.1

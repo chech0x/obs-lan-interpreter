@@ -31,6 +31,8 @@ py="$OBS_LAN_MAC_STATE/venv/bin/python"
 "$py" pilot/test_mac_translation.py
 "$py" pilot/test_mac_model_download.py
 "$py" pilot/test-settings.py
+"$py" -B pilot/test_native_start.py
+"$py" -B pilot/test_native_spawn.py
 models="$OBS_LAN_MAC_STATE/models"
 export OBS_LAN_MAC_ARGOS="$("$py" pilot/argos_assets.py "$models" --check)"
 clang -std=c11 -arch arm64 -O2 -I"$includes" -I"$sdk" -Iobs pilot/feed-obs.c "$libobs" \
