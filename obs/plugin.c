@@ -180,6 +180,7 @@ static obs_properties_t *capture_properties(void *opaque) {
     obs_property_list_add_string(model, "Small (recomendado)", "small");
     obs_property_list_add_string(model, "Medium", "medium");
     obs_property_list_add_string(model, "Large v3", "large-v3");
+    obs_property_list_add_string(model, "Large v3 Turbo + Small (traducci\xC3\xB3n)", "large-v3-turbo");
     obs_property_t *status = obs_properties_add_button(p, "radio_status",
         radio_label(radio_is_active(opaque)), refresh_radio);
     obs_property_set_long_description(status, "Estado del servicio de radio. Pulsa para comprobarlo de nuevo.");

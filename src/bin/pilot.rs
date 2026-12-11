@@ -15,7 +15,7 @@ fn read_worker_line(from:&mut impl BufRead,status:&ModelStatus)->io::Result<Stri
         let Some(event)=line.trim().strip_prefix("MODEL ") else{return Ok(line)};
         let Some((state,name))=event.split_once(' ') else{continue};
         if matches!(state,"loading"|"ready"|"error") &&
-            matches!(name,"tiny"|"base"|"small"|"medium"|"large-v3"){
+            matches!(name,"tiny"|"base"|"small"|"medium"|"large-v3"|"large-v3-turbo"){
             *status.lock().unwrap()=format!("{{\"state\":\"{state}\",\"model\":\"{name}\"}}");
             eprintln!("pilot: Whisper model {state}: {name}");
         }

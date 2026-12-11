@@ -33,3 +33,9 @@ Con la radio del piloto en ejecución, instala `qrcode[pil]` en el entorno Pytho
 ## Detección de voz opcional en Windows
 
 Instala webrtcvad-wheels==2.0.14.post1 en el entorno Piper y configura OBS_LAN_PILOT_VAD=1 al iniciar el servicio de radio (no es necesario reiniciar OBS). La detección atenúa zumbido grave solo para decidir si un tramo es voz. No cambia el audio original. Cuando no se detecta voz, no se invoca Whisper. La música con voces puede pasar; prioriza una pista de solo voz de la mesa.
+
+## Modelo Turbo y cola de audio
+
+La opción Large v3 Turbo + Small reconoce con Large v3 Turbo y traduce a inglés con Small, ambos locales. Turbo por sí solo no se usa para traducir. Aumenta memoria ocupada respecto a un motor único, no se activa por defecto. La prueba de Windows acepta -Model large-v3-turbo para verificar ambos modelos por SSE y que el inglés no repita el original.
+
+El navegador reproduce en orden y espera el fin de cada segmento antes de empezar el siguiente. Si se acumulan seis segmentos en espera, se descartan nuevos paquetes mientras se recupera la reproducción. El botón Pausar o Detener sí interrumpe intencionalmente el audio actual.

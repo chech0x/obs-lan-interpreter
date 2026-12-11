@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory=$true)][string]$Fixture,
     [Parameter(Mandatory=$true)][string]$PiperPython,
-    [Parameter(Mandatory=$true)][string]$PiperVoice
+    [Parameter(Mandatory=$true)][string]$PiperVoice,
+    [ValidateSet("small","large-v3-turbo")][string]$Model="small"
 )
 $ErrorActionPreference='Stop'
 # Use a separate ingress so the live LAN pilot need not stop.
@@ -46,6 +47,8 @@ $err=Join-Path $run 'stderr.log'
 $proc=$null
 $env:OBS_LAN_PILOT_READY=Join-Path $run 'ready'
 $env:OBS_LAN_PILOT_SETTINGS=Join-Path $run 'settings.json'
+$env:OBS_LAN_FIXTURE_MODEL=$Model
+@{source_language='es';target_language='en';whisper_model=$Model;keywords='ENFA, familia'} | ConvertTo-Json -Compress | Set-Content -LiteralPath $env:OBS_LAN_PILOT_SETTINGS -Encoding ASCII
 try{
     & ffmpeg.exe -nostdin -v error -i $Fixture -ac 1 -ar 48000 -f f32le $pcm
     if($LASTEXITCODE -ne 0){throw 'Fixture conversion failed'}

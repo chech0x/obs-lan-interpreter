@@ -19,12 +19,18 @@ import base64, io, json, sys, wave
 import numpy as np
 import whisper
 loaded_model = sys.argv[1]
+
+def load_pair(name):
+    recognizer = whisper.load_model(name, device='cuda')
+    translator = whisper.load_model('small', device='cuda') if name == 'large-v3-turbo' else recognizer
+    return recognizer, translator
+
 def model_event(state, name):
     print('MODEL '+state+' '+name, flush=True)
 
 model_event('loading', loaded_model)
 try:
-    model = whisper.load_model(loaded_model, device='cuda')
+    model, translator = load_pair(loaded_model)
 except Exception:
     model_event('error',loaded_model)
     raise
@@ -35,14 +41,13 @@ for line in sys.stdin:
         params=json.loads(line)
         if loaded_model != params['model']:
             import torch
-            if model is not None: del model
-            model = None
+            model = translator = None
             torch.cuda.empty_cache()
             loaded_model = None
             name = params['model']
             model_event('loading', name)
             try:
-                model = whisper.load_model(name, device='cuda')
+                model, translator = load_pair(name)
             except Exception:
                 model_event('error', name)
                 raise
@@ -58,7 +63,7 @@ for line in sys.stdin:
         original=model.transcribe(audio,task='transcribe',**kwargs)
         text=original['text'].strip()
         lang=original['language']
-        english=model.transcribe(audio,task='translate',**kwargs) if text and lang!='en' and lang!=params['target'] else original
+        english=translator.transcribe(audio,task='translate',**kwargs) if text and lang!='en' and lang!=params['target'] else original
         def probability(result):
             import math
             return max((math.exp(min(0,s.get('avg_logprob',-10))) for s in result.get('segments', [])), default=0.)
@@ -92,7 +97,7 @@ def settings(path, default_hint, spanish=False):
         raise ValueError("unsupported source language")
     if target not in ({"en", "es"} if spanish else {"en"}):
         raise ValueError("unsupported destination")
-    if model not in {"tiny", "base", "small", "medium", "large-v3"}:
+    if model not in {"tiny", "base", "small", "medium", "large-v3", "large-v3-turbo"}:
         raise ValueError("unsupported Whisper model")
     terms = list(dict.fromkeys(k.strip()[:80] for k in values["keywords"][:2000].split(",") if k.strip()))
     hint = ", ".join(terms[:24])

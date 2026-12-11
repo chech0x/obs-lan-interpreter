@@ -22,7 +22,11 @@ int main(int argc,char **argv){
     obs_module_t *m=NULL;if(obs_open_module(&m,"./lan-capture.dll",".")||!obs_init_module(m))return 3;
     obs_register_source(&source_info);
     obs_source_t *src=obs_source_create("pilot_fixture","Fixture",NULL,NULL);
-    obs_source_t *filter=obs_source_create("lan_interpreter_capture","Capture",NULL,NULL);
+    obs_data_t *defaults=obs_data_create();
+    const char *model_override=getenv("OBS_LAN_FIXTURE_MODEL");
+    if (model_override) obs_data_set_string(defaults,"whisper_model",model_override);
+    obs_source_t *filter=obs_source_create("lan_interpreter_capture","Capture",defaults,NULL);
+    obs_data_release(defaults);
     if(!src||!filter)return 4;
     if(getenv("OBS_LAN_PILOT_READY")){
         obs_properties_t *props=obs_source_properties(filter);

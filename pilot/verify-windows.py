@@ -6,7 +6,7 @@ with http.open("http://127.0.0.1:8767/",timeout=5) as page:
     assert "\ufffd" not in html and 'traducción' in html
     assert all(i in html for i in ('id="larger"', 'id="smaller"', 'id="targetLabel"', 'id="sourceLabel"'))
 with http.open("http://127.0.0.1:8767/model",timeout=5) as status:
-    assert json.load(status)=={"state":"ready","model":"small"}
+    assert json.load(status)=={"state":"ready","model":os.environ.get("OBS_LAN_FIXTURE_MODEL","small")}
 with http.open("http://127.0.0.1:8767/stream",timeout=5) as stream:
     assert stream.headers.get_content_type()=="text/event-stream"
     # Establish the subscriber before the real OBS source emits frames.
@@ -19,6 +19,7 @@ with http.open("http://127.0.0.1:8767/stream",timeout=5) as stream:
                 raw=base64.b64decode(segment["mp3"],validate=True)
                 assert segment["es"] and segment["en"]
                 assert segment["source_lang"]=="es" and segment["target_lang"]=="en"
+                assert segment["en"].strip().casefold() != segment["es"].strip().casefold(), "English must not echo the source"
                 subprocess.run(["ffmpeg.exe","-nostdin","-v","error","-i","pipe:0","-f","null","-"],input=raw,check=True,timeout=8)
                 received.append(segment)
                 print(f"Browser-equivalent SSE chunk {len(received)}: {len(raw)} MP3 bytes, received {time.monotonic()-started:.2f}s after OBS input start",flush=True)
