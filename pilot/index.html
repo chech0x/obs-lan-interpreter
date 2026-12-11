@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#10122b">
-<title>Radio demo � OBS LAN Interpreter</title>
+<title>Radio local | OBS LAN Interpreter</title>
 <style>
 :root{color-scheme:dark;--bg:#10122b;--card:#1b1e3c;--line:#41476e;--text:#faf8ff;--muted:#c6c6e6;--accent:#bbb2ff;--blue:#6ecefa;font:100%/1.5 system-ui,sans-serif}
 *{box-sizing:border-box}body{margin:0;color:var(--text);background:radial-gradient(ellipse at 8% 10%,#392268 0,transparent 55%),radial-gradient(ellipse at 100% 85%,#173557 0,transparent 60%),var(--bg);min-height:100vh;min-height:100svh}
@@ -15,6 +15,7 @@ h1{margin:1.2rem 0 .3rem;font-size:clamp(2.4rem,9vw,4rem);line-height:1.05;lette
 .actions{display:flex;gap:.65rem;align-items:center;margin:.1rem 0 .9rem}.actions button{border:0;border-radius:.9rem;padding:.8rem 1rem;min-height:3rem;font:inherit;font-weight:740;cursor:pointer}.primary{background:linear-gradient(110deg,#c5b7ff,#8ad8ff);color:#111331;flex:1}.secondary{color:var(--text);background:#303458}.secondary:disabled{opacity:.5;cursor:default}button:focus-visible{outline:3px solid #fff;outline-offset:3px}.time{display:flex;justify-content:space-between;gap:.6rem;font-size:.875rem;color:var(--muted);font-variant-numeric:tabular-nums}
 progress{appearance:none;width:100%;height:.44rem;border:0;display:block;border-radius:2rem;margin:.4rem 0 .9rem;overflow:hidden;background:#35395c}progress::-webkit-progress-bar{background:#35395c}progress::-webkit-progress-value{background:linear-gradient(90deg,#bca7ff,#6aceff)}progress::-moz-progress-bar{background:#bca7ff}
 .caption{min-height:8.6rem;background:#121832;border:1px solid #3c4266;border-radius:1rem;padding:.8rem 1rem}.caption strong{display:block;color:var(--blue);font-size:.875rem;margin:.1rem 0 .4rem}.caption p{margin:0;color:var(--text);font-weight:650;font-size:1.18rem;line-height:1.35}.caption small{display:block;margin-top:.4rem;color:var(--muted);font-size:.875rem}.foot{margin-top:1rem;font-size:.875rem}.foot strong{color:var(--text)}.active .chip{border-color:#72e0b1}.sr{position:absolute;left:-10000px}@media(prefers-reduced-motion:reduce){.active .wave i{animation:none;transform:none}}
+.model{margin:.6rem 0;color:var(--text);font-size:1rem}
 /* Captions grow with browser zoom and the listener's persistent text preference. */
 .caption{background:#0c1126;border-color:#63729c;padding:clamp(1rem,4vw,1.6rem);min-height:0;overflow-wrap:anywhere}
 .caption + .caption{margin-top:.75rem}.caption strong{font-size:1rem;letter-spacing:.025em;margin-bottom:.45rem}
@@ -25,14 +26,15 @@ progress{appearance:none;width:100%;height:.44rem;border:0;display:block;border-
 </style>
 </head>
 <body><main>
-<div class="eyebrow"><span><span class="symbol" aria-hidden="true">?</span> OBS LAN Interpreter</span><span class="chip">Red local</span></div>
-<h1>Escucha en ingl�s</h1>
-<p>As� se ver�a la radio de interpretaci�n en tu celular.</p>
+<div class="eyebrow"><span><span class="symbol" aria-hidden="true">●</span> OBS LAN Interpreter</span><span class="chip">Red local</span></div>
+<h1>Radio de traducción</h1>
+<p>Escucha la traducción y sigue ambos textos en vivo.</p>
 <section id="radio" class="radio" aria-label="Reproductor de radio local">
 <div class="state" role="status"><span class="dot" aria-hidden="true"></span><span id="state">Listo para escuchar</span></div>
 <div class="wave" id="wave" aria-hidden="true"></div>
 <div class="actions"><button id="play" class="primary" type="button">Escuchar</button><button id="stop" class="secondary" type="button" disabled>Detener</button></div>
-<div class="time"><span>Piloto local � audio de OBS</span><span id="chunks">0 paquetes</span></div>
+<div class="time"><span>Piloto local · audio de OBS</span><span id="chunks">0 paquetes</span></div>
+<p id="modelStatus" class="model" role="status" aria-live="polite">Whisper: comprobando modelo…</p>
 <section class="captions" aria-label="Textos en vivo">
 <div class="caption-controls" aria-label="Tamaño de texto">
  <span>Tamaño del texto</span>
@@ -44,7 +46,7 @@ progress{appearance:none;width:100%;height:.44rem;border:0;display:block;border-
 </section>
 
 </section>
-<p class="foot"><strong>Piloto local.</strong> Los fragmentos llegan del filtro de prueba. No hay duraci�n total.</p>
+<p class="foot"><strong>Piloto local.</strong> Los fragmentos llegan del filtro de prueba. No hay duración total.</p>
 </main>
 <script>
 const $=id=>document.getElementById(id);
@@ -64,6 +66,23 @@ function setCaption(id,label,language,value){
   $(id).textContent=value;
   $(id==='en'?'targetLabel':'sourceLabel').textContent=label+(languageName[language]?' · '+languageName[language]:'');
 }
+const modelNames={tiny:'Tiny',base:'Base',small:'Small',medium:'Medium','large-v3':'Large v3'};
+async function getModelStatus(){
+  let label='Whisper: estado no disponible';
+  try{
+    const response=await fetch('./model'+location.search,{cache:'no-store',signal:AbortSignal.timeout(4000)});
+    if(!response.ok)throw new Error('status');
+    const {state,model}=await response.json();
+    const name=modelNames[model]||'modelo';
+    if(state==='ready')label='Whisper: '+name+' cargado';
+    if(state==='loading')label='Whisper: cargando '+name+'…';
+    if(state==='error')label='Whisper: no se pudo cargar '+name;
+    if(state==='starting')label='Whisper: iniciando…';
+  }catch(_){}
+  if($('modelStatus').textContent!==label)$('modelStatus').textContent=label;
+  setTimeout(getModelStatus,1800);
+}
+getModelStatus();
 const lengths=[17,25,34,20,45,50,31,39,23,40,58,40,51,34,57,29,44,56,25,44,36,24,35,48,29,24,34,17,27,12,18];
 for(const [i,h] of lengths.entries()){const bar=document.createElement('i');bar.style.setProperty('--h',h+'px');bar.style.setProperty('--delay',-((i*89)%910)+'ms');$('wave').append(bar);}
 let feed=null,ctx=null,current=null,session=0,received=0,lastSeq=0,captionTimer=0;
@@ -74,7 +93,7 @@ function closeStream(mode){
   if(ctx){ctx.close().catch(()=>{});ctx=null;}
   play.textContent=mode==='pause'?'Continuar':'Escuchar';stop.disabled=mode!=='pause';
   state(mode==='pause'?'En pausa':'Demo detenida');
-  if(mode!=='pause'){received=0;$('chunks').textContent='0 paquetes';$('en').textContent='Press play to hear the demo.';$('es').textContent='Escuchar�s desde el punto actual de la emisi�n.';}
+  if(mode!=='pause'){received=0;$('chunks').textContent='0 paquetes';setCaption('en','Traducción','','Aquí aparecerá la traducción.');setCaption('es','Original','','Aquí aparecerá el texto original.');}
 }
 play.addEventListener('click',async ()=>{
   if(feed||ctx){closeStream('pause');return;}
@@ -90,7 +109,7 @@ play.addEventListener('click',async ()=>{
   if(session!==run)return;
   play.textContent='Pausar';stop.disabled=false;state('Conectando.','loading');
   feed=new EventSource('./stream'+location.search);
-  feed.onopen=()=>{if(session===run)state('En vivo � esperando paquete','loading');};
+  feed.onopen=()=>{if(session===run)state('En vivo · esperando paquete','loading');};
   feed.onerror=()=>{if(session===run)state('Reconectando a la radio.','loading');};
   feed.addEventListener('audio',async e=>{
     if(session!==run)return;
@@ -108,10 +127,10 @@ play.addEventListener('click',async ()=>{
       source.start(at);
       received++;$('chunks').textContent=received+(received===1?' paquete':' paquetes');
       clearTimeout(captionTimer);
-      captionTimer=setTimeout(()=>{if(session===run){$('en').textContent=p.en;$('es').textContent='Original � '+p.es;}},60);
-      state('En vivo � reproduciendo paquete','active');
-      source.onended=()=>{if(session===run&&current===source){current=null;state('En vivo � esperando paquete','loading');}};
-    }catch(_){if(session===run)state('Paquete no reproducible � esperando el siguiente','loading');}
+      captionTimer=setTimeout(()=>{if(session===run){setCaption('en','Traducción',p.target_lang||'en',p.en);setCaption('es','Original',p.source_lang||'es',p.es);}},60);
+      state('En vivo · reproduciendo paquete','active');
+      source.onended=()=>{if(session===run&&current===source){current=null;state('En vivo · esperando paquete','loading');}};
+    }catch(_){if(session===run)state('Paquete no reproducible · esperando el siguiente','loading');}
   });
 });
 stop.addEventListener('click',()=>closeStream('stop'));

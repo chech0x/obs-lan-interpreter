@@ -18,7 +18,16 @@ import base64, io, json, sys, wave
 import numpy as np
 import whisper
 loaded_model = sys.argv[1]
-model = whisper.load_model(loaded_model, device='cuda')
+def model_event(state, name):
+    print('MODEL '+state+' '+name, flush=True)
+
+model_event('loading', loaded_model)
+try:
+    model = whisper.load_model(loaded_model, device='cuda')
+except Exception:
+    model_event('error',loaded_model)
+    raise
+model_event('ready',loaded_model)
 print('READY',flush=True)
 for line in sys.stdin:
     try:
@@ -29,8 +38,15 @@ for line in sys.stdin:
             model = None
             torch.cuda.empty_cache()
             loaded_model = None
-            model = whisper.load_model(params['model'], device='cuda')
-            loaded_model = params['model']
+            name = params['model']
+            model_event('loading', name)
+            try:
+                model = whisper.load_model(name, device='cuda')
+            except Exception:
+                model_event('error', name)
+                raise
+            loaded_model = name
+            model_event('ready', name)
         with wave.open(io.BytesIO(base64.b64decode(params['wav'],validate=True))) as w:
             if (w.getnchannels(),w.getsampwidth(),w.getframerate())!=(1,2,16000):
                 raise ValueError('expected WAV PCM16 mono at 16k')
@@ -111,7 +127,14 @@ def main():
         ["wsl.exe","--exec","docker","exec","-i","local-whisper-ui","/app/.venv/bin/python","-u","-c",WHISPER,model],
         stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,encoding="utf-8", bufsize=1
     ) as proc:
-        if proc.stdout.readline().strip()!="READY": raise RuntimeError("Local Whisper did not start")
+        def response():
+            for reply in proc.stdout:
+                if reply.startswith("MODEL "):
+                    print(reply.rstrip(), flush=True)
+                else:
+                    return reply
+            raise RuntimeError("Local Whisper disconnected")
+        if response().strip()!="READY": raise RuntimeError("Local Whisper did not start")
         print("READY",flush=True)
         while raw := read_exact(sys.stdin.buffer,4):
             n=struct.unpack("<I",raw)[0]
@@ -122,7 +145,7 @@ def main():
                 config = settings(path,args.hint,spanish)
                 proc.stdin.write(json.dumps({**config, "wav":base64.b64encode(wav).decode("ascii")})+"\n")
                 proc.stdin.flush()
-                result=json.loads(proc.stdout.readline())
+                result=json.loads(response())
                 target = config["target"]
                 if result.get("en") and target == "es" and result["source_lang"] != "es":
                     result["en"] = spanish_translation(result["en"], translator)

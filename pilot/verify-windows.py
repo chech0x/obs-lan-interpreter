@@ -3,7 +3,10 @@ runtime,fixture=sys.argv[1:]
 http=urllib.request.build_opener(urllib.request.ProxyHandler({}))
 with http.open("http://127.0.0.1:8767/",timeout=5) as page:
     html=page.read().decode("utf-8")
+    assert "\ufffd" not in html and 'traducción' in html
     assert all(i in html for i in ('id="larger"', 'id="smaller"', 'id="targetLabel"', 'id="sourceLabel"'))
+with http.open("http://127.0.0.1:8767/model",timeout=5) as status:
+    assert json.load(status)=={"state":"ready","model":"small"}
 with http.open("http://127.0.0.1:8767/stream",timeout=5) as stream:
     assert stream.headers.get_content_type()=="text/event-stream"
     # Establish the subscriber before the real OBS source emits frames.

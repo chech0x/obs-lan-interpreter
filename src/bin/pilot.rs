@@ -6,6 +6,21 @@ use std::os::windows::process::CommandExt;
 const PAGE: &str=include_str!("../../pilot/index.html");
 struct Last{seq:u64,data:String}
 type Broadcast=Arc<Mutex<Last>>;
+type ModelStatus=Arc<Mutex<String>>;
+
+fn read_worker_line(from:&mut impl BufRead,status:&ModelStatus)->io::Result<String>{
+    loop {
+        let mut line=String::new();
+        if from.read_line(&mut line)?==0 {return Err(io::Error::other("local worker disconnected"))}
+        let Some(event)=line.trim().strip_prefix("MODEL ") else{return Ok(line)};
+        let Some((state,name))=event.split_once(' ') else{continue};
+        if matches!(state,"loading"|"ready"|"error") &&
+            matches!(name,"tiny"|"base"|"small"|"medium"|"large-v3"){
+            *status.lock().unwrap()=format!("{{\"state\":\"{state}\",\"model\":\"{name}\"}}");
+            eprintln!("pilot: Whisper model {state}: {name}");
+        }
+    }
+}
 
 fn end_audio(blocks:&mpsc::SyncSender<Vec<i16>>,phrases:Vec<Vec<i16>>) {
     for phrase in phrases {
@@ -27,7 +42,7 @@ fn read_audio(mut stream:TcpStream,blocks:&mpsc::SyncSender<Vec<i16>>)->io::Resu
         end_audio(blocks,input.push(&samples));
     }
 }
-fn worker(rx:mpsc::Receiver<Vec<i16>>,pubsub:Broadcast,commands:Vec<String>,ready_flag:Arc<AtomicBool>)->io::Result<()>{
+fn worker(rx:mpsc::Receiver<Vec<i16>>,pubsub:Broadcast,commands:Vec<String>,ready_flag:Arc<AtomicBool>,model_status:ModelStatus)->io::Result<()>{
     let mut command=Command::new(&commands[0]);
     #[cfg(windows)]
     command.creation_flags(0x08000000); // CREATE_NO_WINDOW for the private pilot adapter.
@@ -35,7 +50,7 @@ fn worker(rx:mpsc::Receiver<Vec<i16>>,pubsub:Broadcast,commands:Vec<String>,read
     let result=(||{
         let mut to=child.stdin.take().unwrap();
         let mut from=BufReader::new(child.stdout.take().unwrap());
-        let mut ready=String::new();from.read_line(&mut ready)?;
+        let ready=read_worker_line(&mut from,&model_status)?;
         if ready.trim()!="READY" {return Err(io::Error::other("local worker unavailable"))}
         eprintln!("pilot: Whisper/Piper ready");
         ready_flag.store(true,Ordering::Release);
@@ -44,8 +59,7 @@ fn worker(rx:mpsc::Receiver<Vec<i16>>,pubsub:Broadcast,commands:Vec<String>,read
             let wav=wav_16k(&phrase);
             to.write_all(&(wav.len() as u32).to_le_bytes())?;
             to.write_all(&wav)?;to.flush()?;
-            let mut data=String::new();
-            if from.read_line(&mut data)?==0{return Err(io::Error::other("local worker disconnected"))}
+            let data=read_worker_line(&mut from,&model_status)?;
             if !data.contains("\"mp3\":"){continue}
             let mut last=pubsub.lock().unwrap();last.seq+=1;last.data=data.trim().to_string();
             eprintln!("pilot: published segment {}, worker {:.2}s", last.seq,started.elapsed().as_secs_f64());
@@ -55,7 +69,7 @@ fn worker(rx:mpsc::Receiver<Vec<i16>>,pubsub:Broadcast,commands:Vec<String>,read
     ready_flag.store(false,Ordering::Release);
     let _=child.kill();let _=child.wait();result
 }
-fn handle(mut c:TcpStream,state:Broadcast,key:Option<Arc<str>>)->io::Result<()>{
+fn handle(mut c:TcpStream,state:Broadcast,key:Option<Arc<str>>,model_status:ModelStatus)->io::Result<()>{
     c.set_read_timeout(Some(Duration::from_secs(4)))?;c.set_write_timeout(Some(Duration::from_secs(4)))?;
     let mut reader=BufReader::new(c.try_clone()?).take(8192);
     let mut line=String::new();reader.read_line(&mut line)?;
@@ -63,6 +77,11 @@ fn handle(mut c:TcpStream,state:Broadcast,key:Option<Arc<str>>)->io::Result<()>{
     let (path,qs)=path.split_once('?').unwrap_or((path,""));
     let valid=key.as_ref().is_none_or(|k| qs.strip_prefix("key=")==Some(k.as_ref()));
     if !valid {return c.write_all(b"HTTP/1.0 403 Forbidden\r\nContent-Length: 0\r\n\r\n");}
+    if path=="/model" {
+        let payload=model_status.lock().unwrap().clone();
+        write!(c,"HTTP/1.0 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: {}\r\n\r\n{}",payload.len(),payload)?;
+        return Ok(())
+    }
     if path=="/" {
         write!(c,"HTTP/1.0 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nReferrer-Policy: no-referrer\r\nCache-Control: no-store\r\nContent-Length: {}\r\n\r\n{}", PAGE.len(),PAGE)?;
         return Ok(())
@@ -98,6 +117,8 @@ fn main()->io::Result<()>{
     let (tx,rx)=mpsc::sync_channel(2);
     let render=state.clone();let command=args[1..].to_vec();
     let ready=Arc::new(AtomicBool::new(false));
+    let model_status=Arc::new(Mutex::new(String::from("{\"state\":\"starting\",\"model\":null}")));
+    let worker_status=model_status.clone();
     if let Some(path)=env::var_os("OBS_LAN_PILOT_READY") {
         let flag=ready.clone();
         thread::spawn(move||loop{
@@ -108,15 +129,31 @@ fn main()->io::Result<()>{
             thread::sleep(Duration::from_millis(500));
         });
     }
-    thread::spawn(move||{if let Err(e)=worker(rx,render,command,ready){eprintln!("pilot worker: {e}");std::process::exit(2);}});
+    thread::spawn(move||{if let Err(e)=worker(rx,render,command,ready,worker_status){eprintln!("pilot worker: {e}");std::process::exit(2);}});
     thread::spawn(move||{for stream in ingress.incoming().flatten(){if let Err(e)=read_audio(stream,&tx){eprintln!("pilot input: {e}");}}});
     eprintln!("pilot: local ingress 127.0.0.1:{pcm_port}, listeners {addr}");
     let permits=Arc::new(std::sync::atomic::AtomicUsize::new(0));
     use std::sync::atomic::Ordering::Relaxed;
     for c in http.incoming().flatten(){
         if permits.fetch_add(1,Relaxed)>=12{permits.fetch_sub(1,Relaxed);continue;}
-        let (s,k,n)=(state.clone(),key.clone(),permits.clone());
-        thread::spawn(move||{let _=handle(c,s,k);n.fetch_sub(1,Relaxed);});
+        let (s,k,n,m)=(state.clone(),key.clone(),permits.clone(),model_status.clone());
+        thread::spawn(move||{let _=handle(c,s,k,m);n.fetch_sub(1,Relaxed);});
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod model_protocol {
+    use super::*;
+    #[test]
+    fn reports_whisper_confirmation_not_just_selection() {
+        let state=Arc::new(Mutex::new(String::new()));
+        let mut wire=io::Cursor::new(b"MODEL loading medium\nREADY\nMODEL ready medium\nRESULT\nMODEL error large-v3\nERROR\n");
+        assert_eq!(read_worker_line(&mut wire,&state).unwrap().trim(),"READY");
+        assert_eq!(*state.lock().unwrap(),r#"{"state":"loading","model":"medium"}"#);
+        assert_eq!(read_worker_line(&mut wire,&state).unwrap().trim(),"RESULT");
+        assert_eq!(*state.lock().unwrap(),r#"{"state":"ready","model":"medium"}"#);
+        assert_eq!(read_worker_line(&mut wire,&state).unwrap().trim(),"ERROR");
+        assert_eq!(*state.lock().unwrap(),r#"{"state":"error","model":"large-v3"}"#);
+    }
 }
