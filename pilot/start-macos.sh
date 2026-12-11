@@ -12,8 +12,7 @@ plugin="$HOME/Library/Application Support/obs-studio/plugins/obs-lan-interpreter
 [[ -x "$py" ]] || { echo "Ejecuta Preparar.command primero."; exit 2; }
 [[ -x "$obs" && -d "$plugin" && -x "$root/pilot" ]] || { echo "Instala OBS y abre el PKG del piloto primero."; exit 2; }
 if pgrep -ix OBS >/dev/null; then echo "Cierra OBS antes de iniciar el piloto y vuelve a correr este comando."; exit 2; fi
-"$py" "$root/mac_assets.py" "$models" --check --base-only
-export OBS_LAN_MAC_MODEL_DIR="$models"
+"$py" "$root/mac_assets.py" "$models" --check --voice-only
 unset OBS_LAN_MAC_ARGOS
 if argos="$("$py" "$root/argos_assets.py" "$models" --check 2>/dev/null)"; then
     "$py" -c 'import ctranslate2, sacremoses, subword_nmt'
@@ -32,6 +31,7 @@ run="$(mktemp -d "$state/run.XXXXXXXX")"
 export OBS_LAN_PILOT=1
 export OBS_LAN_PILOT_SETTINGS="$run/settings.json"
 export OBS_LAN_PILOT_READY="$run/ready"
+export OBS_LAN_PILOT_MODEL_STATE="$run/model.json"
 export OBS_LAN_PILOT_KEY="$(/usr/bin/openssl rand -hex 16)"
 obs_pid= radio_pid= bonjour_pid=
 cleanup(){
@@ -54,7 +54,7 @@ for i in $(seq 1 100); do
     kill -0 "$radio_pid" 2>/dev/null || { tail -20 "$run/radio.log"; exit 3; }
     sleep .25
 done
-[[ -s "$OBS_LAN_PILOT_READY" ]] || { echo "Whisper no reportó listo; revisa $run/radio.log"; exit 3; }
+[[ -s "$OBS_LAN_PILOT_READY" ]] || { echo "La radio no reportó lista; revisa $run/radio.log"; exit 3; }
 /usr/bin/dns-sd -R "OBS LAN Interpreter" _http._tcp local 8765 path=/ >"$run/bonjour.log" 2>&1 &
 bonjour_pid=$!
 local_url="http://$host.local:8765/?key=$OBS_LAN_PILOT_KEY"

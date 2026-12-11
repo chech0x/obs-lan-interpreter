@@ -1,0 +1,50 @@
+name: Verify Apple Silicon model switching
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/macos-model-download]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-model-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac-live:
+    name: Apple Silicon capture, Argos and Whisper tests
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      OBS_LAN_MACOS_LIVE_CHECK: '1'
+      OBS_LAN_MAC_TEST_ONLY: '1'
+      RUST_TOOLCHAIN: '1.100.1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+        with:
+          path: |
+            .obs-lab/downloads
+            ~/.cache/obs-lan-interpreter-ci
+            ~/Library/Caches/pip
+          restore-keys: mac-live-arm64-argos-
+          key: mac-live-arm64-argos-${{ hashFiles('obs/buildspec.json', 'pilot/mac_assets.py', 'pilot/argos_assets.py', 'pilot/mac*requirements.txt') }}
+      - name: Build and test the radio core
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(uname -m)" == arm64 ]]
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          node pilot/test-playback-queue.cjs
+          cargo +"$RUST_TOOLCHAIN" test --locked --offline
+          cargo +"$RUST_TOOLCHAIN" build --locked --offline --release --bin pilot
+          [[ "$(lipo -archs target/release/pilot)" == arm64 ]]
+      - name: Verify native OBS model panel and Argos/Whisper radio without packaging
+        run: bash obs/package-macos.sh arm64 0.0.1

@@ -78,7 +78,9 @@ fn handle(mut c:TcpStream,state:Broadcast,key:Option<Arc<str>>,model_status:Mode
     let valid=key.as_ref().is_none_or(|k| qs.strip_prefix("key=")==Some(k.as_ref()));
     if !valid {return c.write_all(b"HTTP/1.0 403 Forbidden\r\nContent-Length: 0\r\n\r\n");}
     if path=="/model" {
-        let payload=model_status.lock().unwrap().clone();
+        let payload=env::var_os("OBS_LAN_PILOT_MODEL_STATE")
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .unwrap_or_else(|| model_status.lock().unwrap().clone());
         write!(c,"HTTP/1.0 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: {}\r\n\r\n{}",payload.len(),payload)?;
         return Ok(())
     }

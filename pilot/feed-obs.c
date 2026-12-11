@@ -52,6 +52,22 @@ int main(int argc,char **argv){
         if(!active)return 11;
         printf("OBS radio status: active\n");
     }
+#ifdef __APPLE__
+    const char *ui = getenv("OBS_LAN_FIXTURE_MODEL_UI");
+    if (ui) {
+        if (setenv("OBS_LAN_PILOT_MODEL_STATE", ui, 1)) return 13;
+        obs_properties_t *props = obs_source_properties(filter);
+        obs_property_t *progress = props ? obs_properties_get(props, "model_progress") : NULL;
+        const char *caption = progress ? obs_property_description(progress) : "";
+        bool correct = progress && obs_property_get_type(progress) == OBS_PROPERTY_TEXT &&
+            obs_property_text_type(progress) == OBS_TEXT_INFO &&
+            strstr(caption, "60%") && strstr(caption, "60 / 100 MB") &&
+            strstr(caption, "Activo: base") && strstr(caption, "\xE2\x96\x88");
+        if (props) obs_properties_destroy(props);
+        if (!correct) return 14;
+        puts("OBS native properties: 60% byte bar and active Base while downloading Small");
+    }
+#endif
     if(getenv("OBS_LAN_PILOT_SETTINGS")){
         obs_data_t *config=obs_source_get_settings(filter);
         obs_data_set_string(config,"keywords","ENFA, familia");

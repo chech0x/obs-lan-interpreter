@@ -22,7 +22,14 @@ except urllib.error.HTTPError as error:
     assert error.code == 403
 else:
     raise AssertionError("unauthenticated radio was exposed")
-assert json.load(http.open(base + "/model" + key, timeout=5)) == {"state":"ready","model":"base"}
+deadline = time.monotonic() + 30
+while time.monotonic() < deadline:
+    model_state = json.load(http.open(base + "/model" + key, timeout=5))
+    if model_state.get("state") == "ready" and model_state.get("active") == "base":
+        break
+    time.sleep(.15)
+else:
+    raise AssertionError(f"Cached Base did not become active: {model_state}")
 with http.open(base + "/stream" + key, timeout=18) as stream:
     # Exercise silence and a synthetic noisy room before the actual OBS fixture.
     # If either turns into a speech packet, the content assertions below fail.
@@ -51,5 +58,5 @@ with http.open(base + "/stream" + key, timeout=18) as stream:
         else:
             raise AssertionError("No translated audio packet received")
         log,_ = obs.communicate(timeout=20)
-        assert obs.returncode == 0 and "0 mismatched block(s)" in log, log[-2500:]
+        assert obs.returncode == 0 and "0 mismatched block(s)" in log and "60% byte bar" in log, log[-2500:]
 print(f"Verified native Apple Silicon audio capture, {engine} ES->EN, Piper MP3 and SSE; no audio from synthetic silence/noise.")

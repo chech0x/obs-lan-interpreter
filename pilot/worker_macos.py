@@ -5,6 +5,7 @@ import io
 import json
 import os
 import struct
+import threading
 import subprocess
 import sys
 import wave
@@ -16,14 +17,12 @@ from piper_tts import PiperVoice
 from pywhispercpp.model import Model
 
 from worker import read_exact, settings
+from mac_assets import FILES, fetch_one
+from mac_model_state import Coordinator, publish_to
 from mac_translation import translate
 from speech_gate import speech_fraction, has_speech, boilerplate
 
 MODELS = ("base", "small", "small-q5_1", "medium-q5_0", "large-v3-q5_0")
-
-
-def say_status(phase, name):
-    print(f"MODEL {phase} {name}", flush=True)
 
 
 def pcm(wav):
@@ -45,21 +44,25 @@ def main():
         if not path or not Path(path).exists():
             c["model"] = args.default_model
         return c
-    def load(name):
-        say_status("loading", name)
+    def selection():
         try:
-            weights = args.models / f"ggml-{name}.bin"
-            if not weights.is_file():
-                raise FileNotFoundError(weights.name)
-            model = Model(str(weights), n_threads=min(6, os.cpu_count() or 4),
-                          print_progress=False, print_realtime=False,
-                          print_timestamps=False, no_context=True,
-                          context_params={"use_gpu": False})
-        except Exception:
-            say_status("error", name)
-            raise
-        say_status("ready", name)
-        return model
+            stored = json.loads(Path(path).read_text(encoding="utf-8-sig")) if path else {}
+            name = stored.get("whisper_model", args.default_model)
+            retry = stored.get("model_retry", 0)
+            return (name if name in MODELS else args.default_model,
+                    retry if type(retry) is int and retry >= 0 else 0)
+        except (OSError, ValueError, AttributeError):
+            return args.default_model, 0
+    def load(weights):
+        return Model(str(weights), n_threads=min(6, os.cpu_count() or 4),
+                     print_progress=False, print_realtime=False,
+                     print_timestamps=False, no_context=True,
+                     context_params={"use_gpu": False})
+    def fetch(name, progress, current):
+        filename = f"ggml-{name}.bin"
+        return fetch_one(args.models, filename, FILES[filename], progress=progress, current=current)
+    coordinator = Coordinator(selection, fetch, load,
+                              publish_to(os.environ.get("OBS_LAN_PILOT_MODEL_STATE")))
     voice = PiperVoice.load(args.voice)
     argos_assets = os.environ.get("OBS_LAN_MAC_ARGOS")
     argos = None
@@ -72,8 +75,9 @@ def main():
             argos = ArgosTextTranslator(argos_assets)
         return argos(original)
     ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
-    loaded = config()["model"]
-    model = load(loaded)
+    stop = threading.Event()
+    threading.Thread(target=coordinator.run, args=(stop,), daemon=True,
+                     name="whisper-models").start()
     print("READY", flush=True)
     while raw := read_exact(sys.stdin.buffer, 4):
         n, = struct.unpack("<I", raw)
@@ -89,22 +93,27 @@ def main():
             if not has_speech(frames, fraction):
                 print("{}", flush=True)
                 continue
-            if c["model"] != loaded:
-                model, loaded = None, None  # Never retain two models on an 8 GB Mac.
-                model = load(c["model"])
-                loaded = c["model"]
             audio = np.frombuffer(pcm_bytes, dtype="<i2").astype(np.float32) / 32768
             common = dict(language=c["source"], initial_prompt=c["hint"],
                           no_context=True, no_timestamps=True, suppress_nst=True)
             def decode(translate):
-                segments = model.transcribe(audio, translate=translate, extract_probability=True, **common)
+                segments = coordinator.model.transcribe(audio, translate=translate, extract_probability=True, **common)
                 probability = max((s.probability for s in segments if np.isfinite(s.probability)), default=0.)
                 return " ".join(seg.text for seg in segments).strip(), probability
             engine = c.get("translation_engine", "whisper")
             if engine == "whisper":
                 argos = None  # Release Argos weights when returning to Whisper.
-            pair = translate(engine, c["source"], decode, run_argos,
-                             lambda text, confidence: boilerplate(text, fraction, confidence))
+            if not coordinator.lock.acquire(blocking=False):
+                print("{}", flush=True)
+                continue
+            try:
+                if coordinator.model is None:
+                    print("{}", flush=True)
+                    continue
+                pair = translate(engine, c["source"], decode, run_argos,
+                                 lambda text, confidence: boilerplate(text, fraction, confidence))
+            finally:
+                coordinator.lock.release()
             if not pair:
                 print("{}", flush=True)
                 continue

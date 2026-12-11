@@ -22,7 +22,7 @@ local_py="$state/venv/bin/python"
 "$local_py" -m pip install --only-binary=:all: --disable-pip-version-check -r mac-requirements.txt
 cache="${OBS_LAN_MAC_DOWNLOAD_CACHE:-$state/models}"
 if [[ "$cache" == "$state/models" ]]; then
-    if (( option_count > 0 )); then "$local_py" mac_assets.py "$cache" "${options[@]}"; else "$local_py" mac_assets.py "$cache"; fi
+    if (( option_count > 0 )); then "$local_py" mac_assets.py "$cache" "${options[@]}"; else "$local_py" mac_assets.py "$cache" --voice-only; fi
 else
     # CI can reuse downloaded Base/Piper weights without storing a venv.
     "$local_py" mac_assets.py "$cache" --base-only
@@ -34,4 +34,4 @@ if (( argos )); then
     "$local_py" -c 'import ctranslate2, sacremoses, subword_nmt; print("Argos ES -> EN está instalado.")'
 fi
 "$local_py" -c 'from piper_tts import PiperVoice; from pywhispercpp.model import Model; import imageio_ffmpeg; print("Whisper, Piper y el codificador están instalados.")'
-echo "Preparación local completa. Iniciar.command no descargará modelos."
+echo "Preparación local completa. OBS solo descargará un modelo Whisper si falta o está dañado."

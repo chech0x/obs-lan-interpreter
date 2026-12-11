@@ -33,39 +33,65 @@ def matches(path, expected, size):
         return hashlib.file_digest(stream, "sha256").hexdigest() == expected
 
 
-def fetch(dest, names, offline):
+class Cancelled(Exception):
+    """The latest selection changed; ignore this obsolete request."""
+
+
+def fetch_one(dest, name, entry, offline=False, progress=None, current=lambda: True):
+    if not progress:
+        progress = lambda *_: None
     dest.mkdir(parents=True, exist_ok=True)
+    root, expected, size = entry
+    path = dest / name
+    progress("validating", 0, size)
+    if matches(path, expected, size):
+        if not current():
+            raise Cancelled()
+        return path
+    if offline:
+        raise RuntimeError(f"Missing or damaged asset: {name}. Run Preparar first.")
+    if not current():
+        raise Cancelled()
     tls = ssl.create_default_context(cafile=certifi.where())
+    tmp = None
+    try:
+        progress("downloading", 0, size)
+        with tempfile.NamedTemporaryFile(dir=dest, delete=False) as out:
+            tmp = Path(out.name)
+            with urlopen(root + name, timeout=15, context=tls) as response:
+                count = 0
+                while block := response.read(256 * 1024):
+                    if not current():
+                        raise Cancelled()
+                    count += len(block)
+                    if count > size:
+                        raise ValueError(f"Invalid size for {name}")
+                    out.write(block)
+                    progress("downloading", count, size)
+        progress("validating", count, size)
+        if not matches(tmp, expected, size):
+            raise ValueError(f"Checksum mismatch for {name}")
+        if not current():
+            raise Cancelled()
+        os.replace(tmp, path)
+        return path
+    finally:
+        if tmp:
+            tmp.unlink(missing_ok=True)
+
+
+def fetch(dest, names, offline):
     for name in names:
-        root, expected, size = FILES[name]
-        path = dest / name
-        if matches(path, expected, size):
-            continue
-        if offline:
-            raise RuntimeError(f"Missing or damaged asset: {name}. Run Preparar first.")
-        print(f"Downloading {name} ({size//1000000} MB)", flush=True)
-        tmp = None
-        try:
-            with tempfile.NamedTemporaryFile(dir=dest, delete=False) as out:
-                tmp = Path(out.name)
-                with urlopen(root + name, timeout=45, context=tls) as response:
-                    count = 0
-                    while block := response.read(1024 * 1024):
-                        count += len(block)
-                        if count > size:
-                            raise ValueError(f"Invalid size for {name}")
-                        out.write(block)
-            if not matches(tmp, expected, size):
-                raise ValueError(f"Checksum mismatch for {name}")
-            os.replace(tmp, path)
-        finally:
-            if tmp:
-                tmp.unlink(missing_ok=True)
+        def log(phase, count, total):
+            if phase == "downloading" and count == 0:
+                print(f"Downloading {name} ({total//1000000} MB)", flush=True)
+        fetch_one(dest, name, FILES[name], offline, log)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--voice-only", action="store_true")
     parser.add_argument("--base-only", action="store_true")
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--with-small", action="store_true")
@@ -81,4 +107,4 @@ if __name__ == "__main__":
         names.append("ggml-medium-q5_0.bin")
     if args.with_large:
         names.append("ggml-large-v3-q5_0.bin")
-    fetch(args.directory, names, args.check)
+    fetch(args.directory, names[1:3] if args.voice_only else names, args.check)

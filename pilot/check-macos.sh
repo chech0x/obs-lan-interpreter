@@ -29,6 +29,7 @@ bash pilot/prepare-macos.sh --base-only --with-argos
 py="$OBS_LAN_MAC_STATE/venv/bin/python"
 "$py" pilot/test_speech_gate.py
 "$py" pilot/test_mac_translation.py
+"$py" pilot/test_mac_model_download.py
 "$py" pilot/test-settings.py
 models="$OBS_LAN_MAC_STATE/models"
 export OBS_LAN_MAC_ARGOS="$("$py" pilot/argos_assets.py "$models" --check)"
@@ -44,6 +45,9 @@ target="${CARGO_TARGET_DIR:-target}"
 for engine in argos whisper; do
     export OBS_LAN_FIXTURE_ENGINE="$engine"
     export OBS_LAN_PILOT_READY="$tmp/$engine.ready"
+    export OBS_LAN_PILOT_MODEL_STATE="$tmp/$engine.model.json"
+    export OBS_LAN_FIXTURE_MODEL_UI="$tmp/$engine.ui.json"
+    printf '{"state":"downloading","model":"small","active":"base","bytes":60000000,"total":100000000}\n' > "$OBS_LAN_FIXTURE_MODEL_UI"
     export OBS_LAN_PILOT_SETTINGS="$tmp/$engine.settings.json"
     printf '{"source_language":"es","target_language":"en","whisper_model":"base","keywords":"","translation_engine":"%s"}\n' \
         "$engine" > "$OBS_LAN_PILOT_SETTINGS"

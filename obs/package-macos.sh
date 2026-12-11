@@ -85,6 +85,8 @@ if [[ "${OBS_LAN_MACOS_LIVE_CHECK:-0}" == 1 ]]; then
     bash pilot/check-macos.sh "$bin" "$resources" "$libobs" "$simde_include" "$work/source/$top/libobs" "$frameworks"
 fi
 
+if [[ "${OBS_LAN_MAC_TEST_ONLY:-0}" == 1 ]]; then exit 0; fi
+
 component="$work/components/obs-lan-interpreter.pkg"
 pkgbuild --root "$payload" --install-location / --identifier "$bundle_id" --version "$marketing_version" "$component"
 cat >"$work/distribution.xml" <<EOF

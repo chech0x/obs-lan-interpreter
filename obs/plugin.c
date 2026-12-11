@@ -31,6 +31,8 @@ struct capture_state {
     pthread_t pilot_thread;
     atomic_bool pilot_stop;
     bool pilot_started;
+    char model_status[320];
+    bool model_error;
 #endif
     obs_source_t *source;
     float status_elapsed;
@@ -216,6 +218,9 @@ static void capture_update(void *opaque, obs_data_t *settings) {
     };
     for (size_t i = 0; i < sizeof(keys)/sizeof(*keys); ++i)
         obs_data_set_string(data, keys[i], obs_data_get_string(settings, keys[i]));
+#ifdef __APPLE__
+    obs_data_set_int(data, "model_retry", obs_data_get_int(settings, "model_retry"));
+#endif
     if (!obs_data_save_json_safe(data, path, "tmp", NULL))
         blog(LOG_WARNING, "LAN Interpreter: could not save pilot settings");
     obs_data_release(data);
@@ -253,12 +258,50 @@ static bool refresh_radio(obs_properties_t *props, obs_property_t *button, void 
 }
 
 #ifdef __APPLE__
-static bool installed_model(const char *name) {
-    const char *root=getenv("OBS_LAN_MAC_MODEL_DIR");
-    if (!root || !*root) return false;
-    char filename[4096];
-    int len=snprintf(filename,sizeof(filename),"%s/ggml-%s.bin",root,name);
-    return len>0 && (size_t)len<sizeof(filename) && os_file_exists(filename);
+static bool model_label(struct capture_state *q, char *label, size_t cap) {
+    const char *path = getenv("OBS_LAN_PILOT_MODEL_STATE");
+    snprintf(label, cap, "Whisper: esperando al motor local");
+    if (!q || !pilot_started(q) || !path || !*path) return false;
+    char *raw = os_quick_read_utf8_file(path);
+    if (!raw) return false;
+    obs_data_t *data = obs_data_create_from_json(raw);
+    bfree(raw);
+    if (!data) return false;
+    const char *phase = obs_data_get_string(data, "state");
+    const char *model = obs_data_get_string(data, "model");
+    const char *active = obs_data_get_string(data, "active");
+    long long bytes = obs_data_get_int(data, "bytes");
+    long long total = obs_data_get_int(data, "total");
+    bool error = !strcmp(phase, "error");
+    if (!strcmp(phase, "downloading") && total > 0 && bytes >= 0 && bytes <= total &&
+        total <= 2000000000LL) {
+        int percent = (int)(bytes * 100 / total);
+        char bar[40] = "";
+        for (int i = 0; i < 10; ++i)
+            strcat(bar, i < percent / 10 ? "\xE2\x96\x88" : "\xE2\x96\x91");
+        snprintf(label, cap, "Descargando %.20s %s %d%% (%.0f / %.0f MB)  |  Activo: %.20s",
+                 model, bar, percent, bytes / 1000000., total / 1000000., *active ? active : "-");
+    } else {
+        const char *display = !strcmp(phase, "validating") ? "Verificando" :
+                              !strcmp(phase, "loading") ? "Cargando" :
+                              !strcmp(phase, "ready") ? "Listo" : error ? "Error; reintenta" : "Esperando";
+        snprintf(label, cap, "Whisper: %s %.20s  |  Activo: %.20s", display, model, *active ? active : "-");
+    }
+    obs_data_release(data);
+    return error;
+}
+
+static bool retry_model(obs_properties_t *props, obs_property_t *button, void *opaque) {
+    (void)props;
+    (void)button;
+    struct capture_state *q = opaque;
+    if (!q || !pilot_started(q)) return false;
+    obs_data_t *config = obs_source_get_settings(q->source);
+    long long nonce = obs_data_get_int(config, "model_retry");
+    obs_data_set_int(config, "model_retry", nonce >= 0 && nonce < 1000000000 ? nonce + 1 : 1);
+    capture_update(q, config);
+    obs_data_release(config);
+    return false;
 }
 #endif
 static obs_properties_t *capture_properties(void *opaque) {
@@ -289,16 +332,22 @@ static obs_properties_t *capture_properties(void *opaque) {
 #endif
     obs_property_list_add_string(model, "Base", "base");
 #ifdef __APPLE__
-    if (installed_model("small-q5_1")) obs_property_list_add_string(model, "Small Q5", "small-q5_1");
-    if (installed_model("small")) obs_property_list_add_string(model, "Small", "small");
-    if (installed_model("medium-q5_0")) obs_property_list_add_string(model, "Medium Q5 (experimental)", "medium-q5_0");
-    if (installed_model("large-v3-q5_0")) obs_property_list_add_string(model, "Large v3 Q5 (experimental)", "large-v3-q5_0");
+    obs_property_list_add_string(model, "Small Q5 (190 MB)", "small-q5_1");
+    obs_property_list_add_string(model, "Small (488 MB)", "small");
+    obs_property_list_add_string(model, "Medium Q5 (539 MB; experimental)", "medium-q5_0");
+    obs_property_list_add_string(model, "Large v3 Q5 (1.08 GB; alto uso de memoria)", "large-v3-q5_0");
+    obs_property_set_long_description(model, "Las nuevas selecciones se descargan en segundo plano si faltan.");
 #elif defined(_WIN32)
     obs_property_list_add_string(model, "Small (recomendado)", "small");
     obs_property_list_add_string(model, "Medium", "medium");
     obs_property_list_add_string(model, "Large v3", "large-v3");
 #endif
 #ifdef __APPLE__
+    char model_progress[320];
+    bool model_error = model_label(opaque, model_progress, sizeof(model_progress));
+    obs_properties_add_text(p, "model_progress", model_progress, OBS_TEXT_INFO);
+    obs_property_t *retry = obs_properties_add_button(p, "retry_model", "Reintentar descarga o carga", retry_model);
+    obs_property_set_visible(retry, model_error);
     obs_property_t *engine = obs_properties_add_list(p, "translation_engine", "Motor de traducci\xC3\xB3n",
         OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
     obs_property_list_add_string(engine, "Whisper (desde audio)", "whisper");
@@ -316,10 +365,18 @@ static void capture_tick(void *opaque, float seconds) {
     if (q->status_elapsed < 1.0f) return;
     q->status_elapsed = 0;
     bool active = radio_is_active(q);
-    if (active != q->status_active) {
-        q->status_active = active;
-        obs_source_update_properties(q->source);
+    bool changed = active != q->status_active;
+    q->status_active = active;
+#ifdef __APPLE__
+    char label[sizeof(q->model_status)];
+    bool error = model_label(q, label, sizeof(label));
+    if (error != q->model_error || strcmp(label, q->model_status)) {
+        q->model_error = error;
+        snprintf(q->model_status, sizeof(q->model_status), "%s", label);
+        changed = true;
     }
+#endif
+    if (changed) obs_source_update_properties(q->source);
 }
 static void *capture_create(obs_data_t *config, obs_source_t *source) {
     struct obs_audio_info config_audio;
