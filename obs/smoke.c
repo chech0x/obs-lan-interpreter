@@ -38,9 +38,14 @@ int main(int argc, char **argv) {
     obs_source_t *source = obs_source_create("lan_interpreter_test_input", "Source", NULL, NULL);
     obs_source_t *filter = obs_source_create("lan_interpreter_capture", "Filter", NULL, NULL);
     if (!source || !filter) return 5;
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     obs_properties_t *properties = obs_source_properties(filter);
     obs_data_t *settings = obs_source_get_settings(filter);
+#ifdef __APPLE__
+    const char *default_model = "base";
+#else
+    const char *default_model = "small";
+#endif
     bool props_ok = properties &&
         obs_property_get_type(obs_properties_get(properties, "source_language")) == OBS_PROPERTY_LIST &&
         obs_property_get_type(obs_properties_get(properties, "target_language")) == OBS_PROPERTY_LIST &&
@@ -50,7 +55,7 @@ int main(int argc, char **argv) {
         strstr(obs_property_description(obs_properties_get(properties, "radio_status")), "inactiva") &&
         !strcmp(obs_data_get_string(settings, "source_language"), "es") &&
         !strcmp(obs_data_get_string(settings, "target_language"), "en") &&
-        !strcmp(obs_data_get_string(settings, "whisper_model"), "small");
+        !strcmp(obs_data_get_string(settings, "whisper_model"), default_model);
     if (properties) obs_properties_destroy(properties);
     obs_data_release(settings);
     printf("properties_and_defaults=%d\n", props_ok);

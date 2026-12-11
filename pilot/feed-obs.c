@@ -15,19 +15,39 @@ static void verify(void *unused,obs_source_t *source,const struct audio_data *a,
     passed=!muted&&a->data[0]&&a->frames==expected_count&&!memcmp(a->data[0],expected,a->frames*sizeof(float));
 }
 int main(int argc,char **argv){
+#ifdef _WIN32
     if(argc!=2)return 1;
     FILE *in=NULL;if(fopen_s(&in,argv[1],"rb")||!in)return 1;
+    const char *module_path="./obs-lan-interpreter.dll", *resources=".";
+#else
+    if(argc!=4)return 1;
+    FILE *in=fopen(argv[1],"rb");if(!in)return 1;
+    const char *module_path=argv[2], *resources=argv[3];
+#endif
     struct obs_audio_info ai={48000,SPEAKERS_MONO};
     if(!obs_startup("en-US",NULL,NULL)||!obs_reset_audio(&ai))return 2;
-    obs_module_t *m=NULL;if(obs_open_module(&m,"./obs-lan-interpreter.dll",".")||!obs_init_module(m))return 3;
+    obs_module_t *m=NULL;if(obs_open_module(&m,module_path,resources)||!obs_init_module(m))return 3;
     obs_register_source(&source_info);
     obs_source_t *src=obs_source_create("pilot_fixture","Fixture",NULL,NULL);
-    obs_source_t *filter=obs_source_create("lan_interpreter_capture","Capture",NULL,NULL);
+    obs_data_t *defaults=obs_data_create();
+    const char *model_override=getenv("OBS_LAN_FIXTURE_MODEL");
+    if (model_override) obs_data_set_string(defaults,"whisper_model",model_override);
+    const char *engine_override=getenv("OBS_LAN_FIXTURE_ENGINE");
+    if (engine_override) obs_data_set_string(defaults,"translation_engine",engine_override);
+    obs_source_t *filter=obs_source_create("lan_interpreter_capture","Capture",defaults,NULL);
+    obs_data_release(defaults);
     if(!src||!filter)return 4;
     if(getenv("OBS_LAN_PILOT_READY")){
         obs_properties_t *props=obs_source_properties(filter);
         obs_property_t *status=props?obs_properties_get(props,"radio_status"):NULL;
         bool active=status && strstr(obs_property_description(status),"Radio activa");
+        if (engine_override && !strcmp(engine_override,"argos")) {
+            obs_property_t *engine=props?obs_properties_get(props,"translation_engine"):NULL;
+            bool argos=false;
+            for (size_t i=0;engine && i<obs_property_list_item_count(engine);++i)
+                if (!strcmp(obs_property_list_item_string(engine,i),"argos")) argos=true;
+            if (!argos) { if(props)obs_properties_destroy(props); return 12; }
+        }
         if(props)obs_properties_destroy(props);
         if(!active)return 11;
         printf("OBS radio status: active\n");

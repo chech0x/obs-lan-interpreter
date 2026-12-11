@@ -66,7 +66,7 @@ function setCaption(id,label,language,value){
   $(id).textContent=value;
   $(id==='en'?'targetLabel':'sourceLabel').textContent=label+(languageName[language]?' · '+languageName[language]:'');
 }
-const modelNames={tiny:'Tiny',base:'Base',small:'Small',medium:'Medium','large-v3':'Large v3'};
+const modelNames={tiny:'Tiny',base:'Base',small:'Small',medium:'Medium','large-v3':'Large v3','small-q5_1':'Small Q5','medium-q5_0':'Medium Q5','large-v3-q5_0':'Large v3 Q5'};
 async function getModelStatus(){
   let label='Whisper: estado no disponible';
   try{
@@ -85,15 +85,45 @@ async function getModelStatus(){
 getModelStatus();
 const lengths=[17,25,34,20,45,50,31,39,23,40,58,40,51,34,57,29,44,56,25,44,36,24,35,48,29,24,34,17,27,12,18];
 for(const [i,h] of lengths.entries()){const bar=document.createElement('i');bar.style.setProperty('--h',h+'px');bar.style.setProperty('--delay',-((i*89)%910)+'ms');$('wave').append(bar);}
-let feed=null,ctx=null,current=null,session=0,received=0,lastSeq=0,captionTimer=0;
+let feed=null,ctx=null,current=null,session=0,received=0,lastSeq=0;
+let pending=[], decoding=false;
+const MAX_PENDING=6;
 function state(label,mode=''){$state.textContent=label;radio.classList.toggle('active',mode==='active');radio.classList.toggle('loading',mode==='loading');}
 function closeStream(mode){
-  ++session;feed?.close();feed=null;clearTimeout(captionTimer);
+  ++session;feed?.close();feed=null;pending=[];decoding=false;
   if(current){try{current.stop();}catch(_){}current=null;}
   if(ctx){ctx.close().catch(()=>{});ctx=null;}
   play.textContent=mode==='pause'?'Continuar':'Escuchar';stop.disabled=mode!=='pause';
   state(mode==='pause'?'En pausa':'Demo detenida');
   if(mode!=='pause'){received=0;$('chunks').textContent='0 paquetes';setCaption('en','Traducción','','Aquí aparecerá la traducción.');setCaption('es','Original','','Aquí aparecerá el texto original.');}
+}
+async function playNext(run,audio){
+  if(session!==run||current||decoding)return;
+  const packet=pending.shift();
+  if(!packet){state('En vivo · esperando paquete','loading');return;}
+  decoding=true;
+  try{
+    const bytes=Uint8Array.from(atob(packet.mp3),c=>c.charCodeAt(0));
+    const clip=await audio.decodeAudioData(bytes.buffer);
+    if(session!==run)return;
+    const source=audio.createBufferSource();
+    source.buffer=clip;source.connect(audio.destination);current=source;
+    source.onended=()=>{
+      if(session!==run||current!==source)return;
+      current=null;void playNext(run,audio);
+    };
+    try{source.start();}catch(error){current=null;throw error;}
+    received++;$('chunks').textContent=received+(received===1?' paquete':' paquetes');
+    setCaption('en','Traducción',packet.target_lang||'en',packet.en);
+    setCaption('es','Original',packet.source_lang||'es',packet.es);
+    state('En vivo · reproduciendo paquete','active');
+  }catch(_){if(session===run)state('Paquete no reproducible · esperando el siguiente','loading');}
+  finally{
+    if(session===run){
+      decoding=false;
+      if(!current&&pending.length)void playNext(run,audio);
+    }
+  }
 }
 play.addEventListener('click',async ()=>{
   if(feed||ctx){closeStream('pause');return;}
@@ -109,28 +139,20 @@ play.addEventListener('click',async ()=>{
   if(session!==run)return;
   play.textContent='Pausar';stop.disabled=false;state('Conectando.','loading');
   feed=new EventSource('./stream'+location.search);
-  feed.onopen=()=>{if(session===run)state('En vivo · esperando paquete','loading');};
-  feed.onerror=()=>{if(session===run)state('Reconectando a la radio.','loading');};
-  feed.addEventListener('audio',async e=>{
+  feed.onopen=()=>{if(session===run&&!current&&!decoding)state('En vivo · esperando paquete','loading');};
+  feed.onerror=()=>{if(session===run&&!current&&!decoding)state('Reconectando a la radio.','loading');};
+  feed.addEventListener('audio',e=>{
     if(session!==run)return;
     try{
-      const p=JSON.parse(e.data); p.seq=Number(e.lastEventId);
-      if(!Number.isSafeInteger(p.seq)||p.seq<=lastSeq||typeof p.mp3!=='string')return;
-      lastSeq=p.seq;
-      const bytes=Uint8Array.from(atob(p.mp3),c=>c.charCodeAt(0));
-      const clip=await audio.decodeAudioData(bytes.buffer);
-      if(session!==run||p.seq!==lastSeq)return;
-      if(current){try{current.stop();}catch(_){}}
-      const source=audio.createBufferSource();current=source;
-      source.buffer=clip;source.connect(audio.destination);
-      const at=audio.currentTime+.06;
-      source.start(at);
-      received++;$('chunks').textContent=received+(received===1?' paquete':' paquetes');
-      clearTimeout(captionTimer);
-      captionTimer=setTimeout(()=>{if(session===run){setCaption('en','Traducción',p.target_lang||'en',p.en);setCaption('es','Original',p.source_lang||'es',p.es);}},60);
-      state('En vivo · reproduciendo paquete','active');
-      source.onended=()=>{if(session===run&&current===source){current=null;state('En vivo · esperando paquete','loading');}};
-    }catch(_){if(session===run)state('Paquete no reproducible · esperando el siguiente','loading');}
+      const packet=JSON.parse(e.data); const seq=Number(e.lastEventId);
+      if(!Number.isSafeInteger(seq)||seq<=lastSeq||typeof packet.mp3!=='string'||
+          typeof packet.en!=='string'||typeof packet.es!=='string')return;
+      lastSeq=seq;
+      // Keep the active phrase intact. Bound backlog instead of playing stale clips indefinitely.
+      if(pending.length>=MAX_PENDING)return;
+      pending.push(packet);
+      void playNext(run,audio);
+    }catch(_){}
   });
 });
 stop.addEventListener('click',()=>closeStream('stop'));

@@ -11,7 +11,6 @@ import urllib.request
 from pathlib import Path
 import wave
 
-from piper import PiperVoice
 
 WHISPER = r"""
 import base64, io, json, sys, wave
@@ -73,8 +72,10 @@ def read_exact(stream,n):
         data.extend(chunk)
     return bytes(data)
 
-def settings(path, default_hint, spanish=False):
-    values = dict(source_language="es", target_language="en", whisper_model="small", keywords=default_hint)
+def settings(path, default_hint, spanish=False,
+             models=("tiny", "base", "small", "medium", "large-v3")):
+    values = dict(source_language="es", target_language="en", whisper_model="small", keywords=default_hint,
+                  translation_engine="whisper")
     if path:
         try:
             stored = json.loads(Path(path).read_text(encoding="utf-8-sig"))
@@ -87,13 +88,21 @@ def settings(path, default_hint, spanish=False):
         raise ValueError("unsupported source language")
     if target not in ({"en", "es"} if spanish else {"en"}):
         raise ValueError("unsupported destination")
-    if model not in {"tiny", "base", "small", "medium", "large-v3"}:
+    if model not in models:
         raise ValueError("unsupported Whisper model")
     terms = list(dict.fromkeys(k.strip()[:80] for k in values["keywords"][:2000].split(",") if k.strip()))
     hint = ", ".join(terms[:24])
     if hint and not hint.endswith("."):
         hint += "."
-    return dict(source=source, target=target, model=model, hint=hint[:500])
+    values_out = dict(source=source, target=target, model=model, hint=hint[:500])
+    engine = values["translation_engine"]
+    if engine == "argos":
+        if (source, target) != ("es", "en"):
+            raise ValueError("Argos requires explicit Spanish to English")
+        values_out["translation_engine"] = engine
+    elif engine != "whisper":
+        raise ValueError("unsupported translation engine")
+    return values_out
 
 def spanish_translation(text, model):
     # Loopback only, no proxy, no tools, and no cloud fallback.
@@ -110,6 +119,7 @@ def spanish_translation(text, model):
         return json.load(result)["message"]["content"].strip()
 
 def main():
+    from piper import PiperVoice
     a=argparse.ArgumentParser()
     a.add_argument("--voice",required=True)
     a.add_argument("--hint",default="ENFA.")
