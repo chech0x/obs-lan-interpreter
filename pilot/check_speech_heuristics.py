@@ -32,7 +32,7 @@ def wav(audio):
     return struct.pack("<I", len(value)) + value
 
 
-def run(weights, voice_folder, argos=None):
+def run(weights, voice_folder, argos=None, spanish_voice=None):
     _, expected, size = FILES["ggml-base.bin"]
     assert matches(weights, expected, size), "use the verified local Whisper Base file"
     voice = checked_voice(voice_folder)
@@ -94,6 +94,20 @@ def run(weights, voice_folder, argos=None):
                     assert 0 < duration <= 10
                     print(f"{label}: {engine} produced {duration:.2f}s English PCM")
 
+                if spanish_voice:
+                    from benchmark_speech import evaluate
+                    def reply_to(data, engine):
+                        settings.write_text(json.dumps({"translation_engine": engine, "source": "es"}))
+                        worker.stdin.write(wav(data))
+                        worker.stdin.flush()
+                        line = output.get(timeout=50)
+                        assert line is not None, "worker ended early"
+                        return json.loads(line)
+                    evaluate(reply_to, spanish_voice, argos is not None)
+                    worker.stdin.close()
+                    assert worker.wait(timeout=10) == 0
+                    return
+
                 probe("digital silence", np.zeros_like(sample))
                 probe("sustained instrumental chord", chord)
                 probe("quiet speech", sample*.04, "whisper")
@@ -115,6 +129,8 @@ if __name__ == "__main__":
     parser.add_argument("weights", type=Path)
     parser.add_argument("voice_folder", type=Path)
     parser.add_argument("--argos", type=Path)
+    parser.add_argument("--benchmark-spanish-voice", type=Path)
     args = parser.parse_args()
     run(args.weights.resolve(), args.voice_folder.resolve(),
-        args.argos.resolve() if args.argos else None)
+        args.argos.resolve() if args.argos else None,
+        args.benchmark_spanish_voice.resolve() if args.benchmark_spanish_voice else None)
