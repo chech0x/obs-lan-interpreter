@@ -89,7 +89,8 @@ release gate receipts or enable the approval variable.
 ## Hosted evidence: green on all three architectures
 
 [Read-only rehearsal 48909432774](https://github.com/chech0x/obs-lan-interpreter/actions/runs/48909432774)
-completed successfully on the stable PR around `4f9e9ad`, with **zero**
+completed successfully for PR head `4f9e9ad1ec9e8ecb8ed51f029f026340459aa63d`
+(GitHub checked out PR #3’s merge ref), with **zero**
 uploaded artifacts. It did not create a tag, release or working installer
 handoff. Package/source matching was verified on the native runners.
 
@@ -115,3 +116,22 @@ It excludes experimental CUDA and Silero. The protected release process still
 needs both missing exact Windows scenarios, per-platform native evidence
 bound to tag and package/source bytes, signing/redistribution decisions, and
 operator approval before publishing a single complete release.
+
+
+### Exact local Windows closure cases
+
+The normal ZIP of test commit `5cd88c2e29192ef7da7b9efe860cb5c29c4a1e4f`
+(SHA-256 `a879a75f98afc135d3a6f64ed0c655eecdfe80afe03a63b900008991bc762b8e`)
+was expanded in the lab, not installed. Real libOBS and Qt in minimal mode
+loaded that DLL, registered and detached the dock, toggled always-on-top both
+ways, closed it, then unregistered it exactly once on OBS shutdown via the
+external OBS frontend ABI adapter. This is not a full desktop UI run.
+
+The same cold native ZIP emitted English Whisper WAV (133,164 bytes). The
+fixture retired only the uniquely identified packaged radio process under
+its own libOBS feeder, checking the process image path by the held handle.
+The production supervisor restored it in a different PID with unchanged QR
+bytes, URL and model readiness. No OBS desktop or user profile was accessed.
+Rerun this exact-package acceptance path on hosted Windows with the new
+tests before treating it as hosted release evidence; neither this entry nor
+the existing read-only workflow exports release artifacts.

@@ -44,5 +44,6 @@ Al cerrar: anotar commit o ejecución, qué fue frío/caliente, cuál era el hos
 ## Evidencia CI previa a publicar
 
 - [x] Ensayo nativo de producto completo en Windows x64, macOS Apple Silicon y macOS Intel: [run 48909432774](https://github.com/chech0x/obs-lan-interpreter/actions/runs/48909432774). Ambos motores desde los paquetes extraídos en frío y con caché; cero archivos publicados. [Detalle](docs/native-release-conformance.md#hosted-evidence-green-on-all-three-architectures).
-- [ ] Validar el dock del ZIP final de Windows y recuperar en caliente el proceso de radio con el mismo QR desde ese mismo ZIP (sin usar el OBS habitual).
+- [x] Validar en el laboratorio el dock del ZIP nativo de Windows y recuperar su radio con el mismo QR desde ese mismo ZIP.
+- [ ] Repetir esas pruebas del dock y recuperación en el runner Windows del ensayo hospedado.
 - [ ] Conectar la evidencia y el par instalador/fuentes al tag de release en un entorno protegido. Un ensayo aprobado no autoriza por sí solo la publicación.
