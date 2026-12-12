@@ -74,11 +74,47 @@ def fingerprint(state_root):
     return {str(p.relative_to(state_root)):(p.stat().st_size,p.stat().st_mtime_ns) for p in paths}
 
 
+def receive_packet(opener, endpoint, controls, index, engine, *, recovery_check=None):
+    deadline=time.monotonic()+(105 if index==2 else 60)
+    reconnects=0
+    sent=False
+    while True:
+        remaining=deadline-time.monotonic()
+        if remaining<=0:
+            raise TimeoutError(f"{engine} output timed out")
+        try:
+            with opener.open(endpoint,timeout=min(remaining,92 if index==2 else 48)) as audio:
+                assert audio.headers.get_content_type()=="text/event-stream"
+                if not sent:
+                    (controls/f"feed-{index}").touch()
+                    sent=True
+                for line in audio:
+                    if time.monotonic()>=deadline:
+                        raise TimeoutError(f"{engine} output timed out")
+                    if line.startswith(b"data: "):
+                        if recovery_check is not None:
+                            assert recovery_check(),"Radio changed again before returning post-recovery output"
+                        return validate_and_acknowledge(
+                            json.loads(line[6:]),engine,controls/f"packet-{index}")
+                raise RuntimeError(f"{engine} stream closed early")
+        except ConnectionResetError as error:
+            if (index!=2 or not sent or reconnects or recovery_check is None or
+                    getattr(error,"winerror",None)!=10054 or not recovery_check()):
+                raise
+            # The fixture fed once; the new SSE subscription may receive the
+            # replayed last packet. Never refeed, accept stale audio, or reset
+            # the phase clock. This branch never runs before the owned crash.
+            reconnects+=1
+            print("cold Argos: one Windows SSE reset; same recovered radio, URL and QR rechecked",
+                  flush=True)
+
+
 def run(feeder, module, data, work, state_root, ip, pcm, *, offline):
     require_idle(ip)
     phase_name = "offline-warm" if offline else "cold"
     controls = work / phase_name
     controls.mkdir()
+    (controls/"windows-product-budget").touch()
     old = set(state_root.glob("native.*"))
     env = {k:v for k,v in os.environ.items() if not k.upper().startswith(("OBS_LAN_","ONLY_CI_"))
            and k.upper() not in {"HTTP_PROXY","HTTPS_PROXY","ALL_PROXY","NO_PROXY"}}
@@ -120,6 +156,12 @@ def run(feeder, module, data, work, state_root, ip, pcm, *, offline):
             assert exc.code==403
         else:
             raise AssertionError("Test radio must require a key")
+        recovered_pid=None
+        def same_recovered_radio():
+            return (process.poll() is None and
+                    monitored.read_or_retire(process,pilot)==recovered_pid and
+                    ready()==(url,base,query) and
+                    hashlib.sha256((session/"qr.png").read_bytes()).digest()==before)
         for index,engine in ((1,"whisper"),(2,"argos")):
             if index==2:
                 if not offline:
@@ -130,8 +172,9 @@ def run(feeder, module, data, work, state_root, ip, pcm, *, offline):
                     assert old is not None,"Did not find one owned radio process at the exact extracted ZIP path"
                     def recovered():
                         candidate=monitored.read_or_retire(process,pilot)
-                        return candidate is not None and candidate!=old and ready()==(url,base,query)
-                    wait("owned radio recovery at the same listening address",recovered,process,55)
+                        if candidate is not None and candidate!=old and ready()==(url,base,query):
+                            return candidate
+                    recovered_pid=wait("owned radio recovery at the same listening address",recovered,process,55)
                     assert hashlib.sha256((session/"qr.png").read_bytes()).digest()==before
                     print("cold: exact owned Windows radio replaced by watchdog; original QR and URL preserved",flush=True)
                 (controls/"click-argos").touch()
@@ -144,21 +187,10 @@ def run(feeder, module, data, work, state_root, ip, pcm, *, offline):
                 (controls/"select-argos").touch()
                 assert ready() == (url,base,query)
                 assert hashlib.sha256((session/"qr.png").read_bytes()).digest()==before
-            with opener.open(base+"/stream?"+query,timeout=48) as audio:
-                assert audio.headers.get_content_type()=="text/event-stream"
-                (controls/f"feed-{index}").touch()
-                deadline=time.monotonic()+60
-                for line in audio:
-                    if time.monotonic()>deadline:
-                        raise TimeoutError(f"{engine} output timed out")
-                    if not line.startswith(b"data: "):
-                        continue
-                    packet=json.loads(line[6:])
-                    n=validate_and_acknowledge(packet,engine,controls/f"packet-{index}")
-                    print(f"{phase_name}: {engine}, verified English WAV {n} bytes",flush=True)
-                    break
-                else:
-                    raise RuntimeError(f"{engine} stream closed early")
+            print(f"{phase_name}: feeding exact synthetic PCM to {engine}",flush=True)
+            n=receive_packet(opener,base+"/stream?"+query,controls,index,engine,
+                             recovery_check=same_recovered_radio if recovered_pid else None)
+            print(f"{phase_name}: {engine}, verified English WAV {n} bytes",flush=True)
         assert process.wait(timeout=35)==0
         assert "0 mismatched block(s)" in log.read_text(errors="replace")
         assert "OBS settings selected Argos ES to EN" in log.read_text(errors="replace")
@@ -167,7 +199,7 @@ def run(feeder, module, data, work, state_root, ip, pcm, *, offline):
         require_idle(ip)
         print(f"{phase_name}: stable QR while switching engines; original PCM intact and owned ports released",flush=True)
     except Exception:
-        for name in ("runtime.json","voice.json","radio.json","model.json","argos.json","argos.log","native.log"):
+        for name in ("runtime.json","voice.json","radio.json","model.json","argos.json","argos.log","native.log","pilot.log"):
             path=session/name if session else None
             if path and path.is_file():
                 msg=path.read_text(errors="replace")[-1800:]
