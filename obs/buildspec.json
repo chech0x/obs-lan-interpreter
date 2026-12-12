@@ -26,6 +26,11 @@
       "file": "macos-deps-qt6-2026-10-23-universal.tar.xz",
       "sha256": "b216560cea8497207f9fc350c713716fb84aec6b973bb0ff8ac6add7734abad5",
       "url": "https://github.com/obsproject/obs-deps/releases/download/2026-10-23/macos-deps-qt6-2026-10-23-universal.tar.xz"
+    },
+    "windows-qt6-x64": {
+      "file": "windows-deps-qt6-2026-10-23-x64.zip",
+      "sha256": "78cd7a138464bb6edcdd3b85fcd63a5a7c69e369629963f3bc395bab74fb3f47",
+      "url": "https://github.com/obsproject/obs-deps/releases/download/2026-10-23/windows-deps-qt6-2026-10-23-x64.zip"
     }
   }
 }

@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 import urllib.request
+import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -35,6 +36,32 @@ def urls(ip, host, port, key):
     if not 1 <= port <= 65535 or not re.fullmatch(r"[0-9a-f]{32}", key):
         raise ValueError("Invalid radio port or key")
     return Links(port, f"http://{host}.local:{port}/?key={key}", f"http://{ip}:{port}/?key={key}")
+
+
+def write_caption_links(directory, listener):
+    """Only the OBS-run private directory gets the authenticated link."""
+    origin, separator, query = listener.partition("/?key=")
+    if not separator or not re.fullmatch(r"[0-9a-f]{32}", query):
+        raise ValueError("Invalid local listener link")
+    location = urllib.parse.urlsplit(origin)
+    ipaddress.IPv4Address(location.hostname)
+    if location.scheme != "http" or location.username or location.password or not location.port or location.path:
+        raise ValueError("Invalid local listener origin")
+    temporary = directory / "settings.json.captions.new"
+    fd = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as target:
+        json.dump({"origin": origin, "query": "key=" + query}, target)
+    temporary.replace(directory / "settings.json.captions")
+
+def keyless_radio(directory):
+    # Match Rust read_access: absent/invalid settings require a key.
+    try:
+        with (directory / "settings.json").open("rb") as stream:
+            data = stream.read(8193)
+        settings = json.loads(data) if len(data) <= 8192 else None
+    except (OSError, ValueError):
+        return False
+    return isinstance(settings, dict) and settings.get("fixed_lan_access", "radio-overlays") == "radio-overlays"
 
 
 def configuration(private, key, argos):
@@ -71,9 +98,11 @@ class ProbePolicy:
 
 
 def run(directory, host, ip, key, argos, pilot, python, worker, models, voice,
-        owner_gone, launch, check, stop, write_qr, show_qr, delay, *, policy=ProbePolicy(), argos_dynamic=False, pcm_wav=False):
-    links = urls(ip, host, PORT, key)
+        owner_gone, launch, check, stop, write_qr, show_qr, delay, *, policy=ProbePolicy(), argos_dynamic=False, pcm_wav=False, external_links=None, pcm_port=None, announce=True, panel_links=True):
+    links = external_links or urls(ip, host, PORT, key)
     env = configuration(directory, key, argos)
+    if pcm_port is not None:
+        env["OBS_LAN_PILOT_PCM_PORT"] = str(pcm_port)
     if pcm_wav:
         env["OBS_LAN_MAC_PCM_WAV"] = "1"
     if argos_dynamic and argos is not None:
@@ -81,6 +110,7 @@ def run(directory, host, ip, key, argos, pilot, python, worker, models, voice,
     args = [pilot, f"{ip}:{links.port}", python, worker,
             "--models", models, "--voice", voice]
     radio = bonjour = None
+    session_established = False
     ready = directory / "ready"
     attempts = 0
     failed = stable = 0
@@ -114,22 +144,28 @@ def run(directory, host, ip, key, argos, pilot, python, worker, models, voice,
             if owner_gone():
                 break
             if responsive:
-                if bonjour is None:
-                    bonjour = launch([DNS, "-R", "OBS LAN Interpreter", "_http._tcp", "local",
-                                      str(links.port), "path=/"], {}, "bonjour.log")
+                if not session_established:
+                    if announce:
+                        bonjour = launch([DNS, "-R", "OBS LAN Interpreter", "_http._tcp", "local",
+                                          str(links.port), "path=/"], {}, "bonjour.log")
                     write_qr(links.ip, directory / "qr.png")
-                    pending = directory / "listen-url.pending"
-                    fd = os.open(pending, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-                    with os.fdopen(fd, "w", encoding="ascii") as stream:
-                        stream.write(links.ip + "\n")
-                    pending.replace(directory / "listen-url")
+                    if panel_links:
+                        pending = directory / "listen-url.pending"
+                        fd = os.open(pending, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                        with os.fdopen(fd, "w", encoding="ascii") as stream:
+                            stream.write(links.ip + "\n")
+                        pending.replace(directory / "listen-url")
+                        write_qr(links.ip.partition("?")[0], directory / "qr-public.png")
+                    with contextlib.suppress(OSError, ValueError):
+                        write_caption_links(directory, links.ip)
+                    session_established = True
                 status(directory, "ready")
                 failed = stable = 0
                 while not owner_gone():
                     request = directory / "show-qr"
                     if request.is_file():
                         request.unlink(missing_ok=True)
-                        show_qr(directory / "qr.png")
+                        show_qr(directory / ("qr-public.png" if panel_links and keyless_radio(directory) else "qr.png"))
                     delay(policy.interval)
                     if owner_gone() or radio.poll() is not None:
                         break
@@ -143,7 +179,7 @@ def run(directory, host, ip, key, argos, pilot, python, worker, models, voice,
                         failed += 1
                         if failed >= policy.misses:
                             break
-            if owner_gone() or bonjour is None:
+            if owner_gone() or not session_established:
                 break
             retire()
             if attempts >= len(policy.backoff):
@@ -161,7 +197,10 @@ def run(directory, host, ip, key, argos, pilot, python, worker, models, voice,
             try:
                 retire()
             finally:
-                for name in ("qr.png", "listen-url", "listen-url.pending"):
+                names = ("qr.png", "settings.json.captions", "settings.json.captions.new")
+                if panel_links:
+                    names += ("qr-public.png", "listen-url", "listen-url.pending")
+                for name in names:
                     (directory / name).unlink(missing_ok=True)
                 status(directory, "stopped" if owner_gone() else "unavailable")
 

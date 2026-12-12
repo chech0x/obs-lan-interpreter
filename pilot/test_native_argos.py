@@ -23,7 +23,7 @@ class Argos(unittest.TestCase):
         self.states = []
         self.t = 0
 
-    def run_fake(self, after_wait, poll, valid, *, stop=lambda: False):
+    def run_fake(self, after_wait, poll, valid, *, stop=lambda: False, wall_timeout=2.):
         def wait(dt):
             self.t += dt
             after_wait()
@@ -32,7 +32,9 @@ class Argos(unittest.TestCase):
             return type("Fixture", (), {"poll": lambda _: poll()})()
         maintain(self.root, self.model, stop, launch, self.retired.append, wait,
                  lambda _, state: self.states.append(state), validate=lambda _: valid(),
-                 clock=lambda: self.t, timeout=.4)
+                 clock=lambda: self.t, timeout=.4, wall_timeout=wall_timeout,
+                 read_progress=lambda stage: int((stage / "progress").read_text())
+                 if (stage / "progress").exists() else 0)
 
     def test_valid_cache_no_sidecar_required(self):
         self.run_fake(lambda: None, lambda: 0, lambda: True)
@@ -60,6 +62,27 @@ class Argos(unittest.TestCase):
         self.assertEqual(self.states, ["available", "downloading", "failed"])
         self.assertEqual(len(self.launches), len(self.retired))
         self.assertFalse(self.marker.exists())
+
+    def test_progress_extends_idle_deadline_not_wall_clock(self):
+        self.request.touch()
+        def wait():
+            if self.launches and self.launches[-1].exists():
+                (self.launches[-1] / "progress").write_text(str(round(self.t * 100)))
+        self.run_fake(wait, lambda: None, lambda: False,
+                      stop=lambda: self.t > 1.5, wall_timeout=1.)
+        self.assertEqual(len(self.retired), 1)
+        self.assertIn("failed", self.states)
+        self.assertFalse(self.marker.exists())
+
+    def test_active_slow_download_can_complete_after_old_deadline(self):
+        self.request.touch()
+        def wait():
+            if self.launches and self.launches[-1].exists():
+                (self.launches[-1] / "progress").write_text(str(round(self.t * 100)))
+        self.run_fake(wait, lambda: 0 if self.t > .8 else None,
+                      lambda: self.t > .8, stop=lambda: self.t > 1.5)
+        self.assertEqual(self.states[-1], "ready")
+        self.assertTrue(self.marker.exists())
 
     def test_owner_closes_during_download(self):
         self.request.touch()

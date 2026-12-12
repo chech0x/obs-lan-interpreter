@@ -29,8 +29,8 @@ filter opens it floated once per OBS session, waiting for the main window; if yo
 close it, reopen it from Docks. **Siempre encima** is optional and applies only
 to the detached panel.
 The panel follows the existing audio filter and does not start the radio on its own.
-The QR and listening link appear only when the current session is ready. Treat
-that link as private: anyone holding it on the LAN can listen.
+The QR and listening link appear only when the current session is ready. By default radio and overlays have no key on the LAN. Select protected access in
+the filter if they should require the private link/QR. Runtime control stays authenticated.
 
 The build uses matching Qt headers from the pinned official OBS SDK and links
 against the host OBS app's Qt, so the package does not contain Qt. Native CI

@@ -64,6 +64,14 @@ QString validatedLink(const QByteArray &data)
     return port>=1 && port<=65535 && QUrl(text).isValid() ? text : QString();
 }
 
+bool publicRadio(const QDir &directory)
+{
+    const QJsonDocument doc=QJsonDocument::fromJson(readBounded(directory,"settings.json",8192));
+    if (!doc.isObject()) return false; // match Rust: missing or invalid settings fail closed
+    const auto obj=doc.object();
+    return !obj.contains("fixed_lan_access") || obj.value("fixed_lan_access").toString()=="radio-overlays";
+}
+
 QString modelName(const QString &active)
 {
     if (active=="base") return QStringLiteral("Base");
@@ -197,16 +205,19 @@ public:
         const char *tone=phase=="ready"?"#9cf1bf":
             (phase=="recovering"||phase=="starting"||phase=="preparing-voice"||readiness=="downloading")?"#fce08a":"#ffafae";
         radio->setStyleSheet(QStringLiteral("color:%1").arg(QString::fromLatin1(tone)));
+        const bool publicLink=running && publicRadio(dir);
         QString nextLink=phase=="ready" ? validatedLink(readBounded(dir,"listen-url",512)) : QString();
+        if (publicLink && !nextLink.isEmpty()) nextLink.truncate(nextLink.indexOf('?'));
         if (nextLink != currentLink) {
             currentLink=nextLink;
             link->setText(currentLink);
         }
         copy->setEnabled(!currentLink.isEmpty());
         if (currentLink.isEmpty()) feedback->setText(QStringLiteral("El enlace aparece cuando la radio esté lista."));
+        else if (publicLink) feedback->setText(QStringLiteral("Sin clave: cualquiera en esta red puede escuchar."));
         else feedback->setText(QStringLiteral("El enlace y el QR privados dan acceso a la escucha."));
         const QByteArray nextQr=currentLink.isEmpty() ? QByteArray() :
-            readBounded(dir,"qr.png",256*1024);
+            readBounded(dir,publicLink?"qr-public.png":"qr.png",256*1024);
         if (nextQr!=displayedQr) {
             displayedQr=nextQr;
             qr->clear();

@@ -82,7 +82,8 @@ async function getModelStatus(){
   if($('modelStatus').textContent!==label)$('modelStatus').textContent=label;
   setTimeout(getModelStatus,1800);
 }
-getModelStatus();
+if(location.search)getModelStatus();
+else $('modelStatus').textContent='';
 const lengths=[17,25,34,20,45,50,31,39,23,40,58,40,51,34,57,29,44,56,25,44,36,24,35,48,29,24,34,17,27,12,18];
 for(const [i,h] of lengths.entries()){const bar=document.createElement('i');bar.style.setProperty('--h',h+'px');bar.style.setProperty('--delay',-((i*89)%910)+'ms');$('wave').append(bar);}
 let feed=null,ctx=null,current=null,session=0,received=0,lastSeq=0;

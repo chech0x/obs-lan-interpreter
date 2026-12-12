@@ -153,7 +153,7 @@ def exercise(exe, pkg_plugin, scratch, voice, weights, *, mode="bundled", argos=
                     return state.get("state") == "ready" and state.get("active") == "base"
 
                 def check_packet(phase, engine="whisper"):
-                    with opener.open(listening + "/stream" + query, timeout=7) as stream:
+                    with opener.open(listening + "/stream" + ("" if phase == 1 else query), timeout=7) as stream:
                         assert stream.headers.get_content_type() == "text/event-stream"
                         (controls/f"feed-{phase}").touch()
                         deadline = time.monotonic() + 20
@@ -164,7 +164,7 @@ def exercise(exe, pkg_plugin, scratch, voice, weights, *, mode="bundled", argos=
                                 continue
                             packet = json.loads(line[6:])
                             size = validate_and_acknowledge(packet, engine, controls/f"packet-{phase}")
-                            print(f"Phase {phase}: authenticated and decoded {engine} English PCM WAV "
+                            print(f"Phase {phase}: decoded {engine} English PCM WAV "
                                   f"({size} bytes)", flush=True)
                             return
                         raise AssertionError(
@@ -177,13 +177,20 @@ def exercise(exe, pkg_plugin, scratch, voice, weights, *, mode="bundled", argos=
                 before = (run/"qr.png").read_bytes()
                 assert before == expected.getvalue(), "QR does not encode the expected listening URL"
                 qr_sha = hashlib.sha256(before).digest()
-                unauthenticated = listening + "/stream"
+                public = io.BytesIO()
+                qrcode.make(listening + "/").save(public, format="PNG")
+                public_before = (run/"qr-public.png").read_bytes()
+                assert public_before == public.getvalue(), "Keyless QR does not encode the listener URL"
+                for endpoint in ("/", "/captions/original", "/captions/translated"):
+                    with opener.open(listening + endpoint, timeout=1) as response:
+                        assert response.status == 200
+                unauthenticated = listening + "/model"
                 try:
                     opener.open(unauthenticated, timeout=1).close()
                 except HTTPError as exc:
                     assert exc.code == 403
                 else:
-                    raise AssertionError("Missing-key stream was not protected")
+                    raise AssertionError("Missing-key model probe was not protected")
                 check_packet(1)
                 until("First source did not finish", (controls/"fed-1").exists)
                 (run/"suspend-owned").touch()
@@ -191,6 +198,7 @@ def exercise(exe, pkg_plugin, scratch, voice, weights, *, mode="bundled", argos=
                 until("Replacement transport did not restore model readiness", ready)
                 assert (run/"test-url").read_text(encoding="ascii") == url
                 assert hashlib.sha256((run/"qr.png").read_bytes()).digest() == qr_sha
+                assert (run/"qr-public.png").read_bytes() == public_before
                 if argos:
                     worker = int((run/"worker-2").read_text())
                     assert not gone(worker)
@@ -220,13 +228,14 @@ def exercise(exe, pkg_plugin, scratch, voice, weights, *, mode="bundled", argos=
                 assert "0 mismatched block(s)" in report and "OBS original verified:" in report
                 if argos:
                     assert "OBS settings selected Argos ES to EN" in report
-                assert not (run/"ready").exists() and not (run/"qr.png").exists()
+                for name in ("ready", "qr.png", "qr-public.png", "listen-url", "settings.json.captions"):
+                    assert not (run/name).exists(), name
                 assert json.loads((run/"radio.json").read_text())["state"] == "stopped"
                 pids = [int((run/f"{kind}-{n}").read_text()) for kind in ("radio","worker") for n in (1,2)]
                 until("Owned radio or speech process survived OBS closure", lambda: all(map(gone,pids)), seconds=10)
                 until("Listener survived OBS closure", lambda: listen_closed(http) and listen_closed(pcm), seconds=5)
                 assert not (run/"radio-3").exists()
-                print("Same QR+address, original PCM intact, authenticated audio across recovery, all owned children exited.", flush=True)
+                print("Same keyed and keyless QR/address, overlays available, model control authenticated, original PCM intact, all owned children exited.", flush=True)
             except Exception:
                 for path in (fixture_log, *state.glob("native.*/native.log"),
                              *state.glob("native.*/pilot.log"), *state.glob("native.*/argos.log")):
