@@ -8,7 +8,7 @@ El filtro copia una fuente de audio de OBS, transcribe y traduce al inglés en e
 |---|---|
 | Windows x64 | Paquete privado: arranque desde el filtro, Whisper/Piper, Argos opcional, panel flotante, dos overlays y filtro de habla. Probado con audio sintético; consultar pendientes de la nueva versión en OBS real. |
 | Mac Apple Silicon | PKG privado entregado: panel flotante, radio con Argos y overlays verificados en runner ARM64. Falta probar con micrófono y celular. |
-| Mac Intel | Panel flotante, radio con Argos y overlays verificados en el PKG de prueba x86_64. Entrega privada en preparación; falta prueba física. |
+| Mac Intel | Panel flotante, radio con Argos y overlays verificados en el PKG de prueba x86_64. Entrega privada completa; falta prueba física. |
 
 Son paquetes de prueba. [TASKS.md](TASKS.md) separa lo probado, lo entregado y la aceptación manual.
 

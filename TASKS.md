@@ -9,7 +9,7 @@ Corte: 11 de diciembre de 2026, 21:07 Chile. Requisitos y criterios: [SPEC.md](S
 | W-01 | Verificar el panel final en el OBS habitual cuando no esté en uso. | ZIP privado `034451f` entregado: extracción con libOBS real, registro y retiro del dock con adaptador Qt sin escritorio, diseño azul, flotación, autoapertura única y cierre manual verificados. |
 | W-02 | Probar en una escena y una red reales las dos fuentes de navegador y la radio. | El ZIP conjunto `034451f` se entregó y pasó libOBS/Qt, 10 tests Rust, JS/HTTP/SSE y reconstrucción offline de las fuentes incluidas. Falta la aceptación manual con OBS, un micrófono y un celular. |
 | M-01 | Prueba física con micrófono, OBS y un celular. | El [PKG ARM64 integrado](https://github.com/chech0x/obs-lan-interpreter/actions/runs/48902536037) pasó en frío/caliente y ya fue entregado en privado con sus fuentes y SHA-256. |
-| I-01 | Entregar el instalador Intel y probar en un equipo físico. | El [PKG Intel integrado](https://github.com/chech0x/obs-lan-interpreter/actions/runs/48903428667) pasó panel flotante, overlays, Whisper, Argos Float32 + Piper, recuperación con mismo QR y cierre en frío y caliente. |
+| I-01 | Probar en un equipo físico cuando esté disponible. | El [PKG Intel integrado](https://github.com/chech0x/obs-lan-interpreter/actions/runs/48903428667) pasó en frío/caliente y se entregó en privado con fuentes y SHA-256. |
 
 ## Checklist de aceptación pendiente
 
@@ -23,7 +23,7 @@ Corte: 11 de diciembre de 2026, 21:07 Chile. Requisitos y criterios: [SPEC.md](S
 - [x] **I-01, PKG aislado:** Whisper y WAV de Argos/Piper en frío y caliente, mismo QR, PCM intacto y cierre limpio.
 - [x] **I-01, integración nativa x86_64:** repetir con panel y overlays en el PKG Intel integrado.
 - [x] **I-02, CI:** verificar rueda CPU Intel, fuentes y SHA-256, y que el plugin y Qt incluyan solo la arquitectura requerida.
-- [ ] **F06:** calibrar con voz débil, conversación sobre música, instrumental, canto y ruido de sala; medir alucinaciones y pérdida de habla. No marcar un acorde sintético como prueba de música general. Evaluar clasificador adicional solo si agrega valor sin recortar voz real.
+- [ ] **F06:** medir con muestras independientes antes de cambiar los valores por defecto. El [benchmark sintético](pilot/SPEECH-HEURISTICS.md) confirmó 4/6 falsos positivos sin habla y detectó «Muchas gracias» en voz baja; «Gracias» aislado sigue pendiente.
 - [ ] **Entrega:** repetir con celular real (Safari/Chrome), firewall/red LAN de la instalación y latencia/consumo durante un ensayo largo. Preparar PR integrado con una matriz explícita de plataformas y versión de OBS; no publicar hasta aprobarla.
 
 ## Cerrado o demostrado en el alcance indicado
