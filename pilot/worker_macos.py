@@ -35,6 +35,14 @@ def pcm(wav):
         return source.readframes(source.getnframes())
 
 
+def trace_stage(enabled, frame, stage, **metrics):
+    """Test diagnostics only: record states and counts, never speech or payload."""
+    if enabled:
+        fields = " ".join(f"{name}={value}" for name, value in metrics.items())
+        print(f"speech-trace frame={frame} stage={stage} {fields}".rstrip(),
+              file=sys.stderr, flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--models", required=True, type=Path)
@@ -80,6 +88,8 @@ def main():
     stop = threading.Event()
     threading.Thread(target=coordinator.run, args=(stop,), daemon=True,
                      name="whisper-models").start()
+    trace = os.environ.get("OBS_LAN_PILOT_TRACE") == "1"
+    frame = 0
     print("READY", flush=True)
     while raw := read_exact(sys.stdin.buffer, 4):
         n, = struct.unpack("<I", raw)
@@ -88,11 +98,16 @@ def main():
         data = read_exact(sys.stdin.buffer, n)
         if data is None:
             raise EOFError("missing WAV")
+        frame += 1
+        trace_stage(trace, frame, "worker-input", wav_bytes=n)
         try:
             c = config()
+            engine = c.get("translation_engine", "whisper")
+            trace_stage(trace, frame, "engine", engine=engine)
             pcm_bytes = pcm(data)
             speech = analyze(pcm_bytes)
             if not speech.admitted:
+                trace_stage(trace, frame, "acoustic-rejected", reason=speech.reason)
                 print("{}", flush=True)
                 continue
             audio = np.frombuffer(pcm_bytes, dtype="<i2").astype(np.float32) / 32768
@@ -100,29 +115,40 @@ def main():
                           no_context=True, no_timestamps=True, suppress_nst=True, temperature_inc=0.)
             def decode(translate):
                 segments = coordinator.model.transcribe(audio, translate=translate, extract_probability=True, **common)
-                return " ".join(seg.text for seg in segments).strip(), confidence_from_segments(segments)
-            engine = c.get("translation_engine", "whisper")
+                text = " ".join(seg.text for seg in segments).strip()
+                trace_stage(trace, frame, "whisper-text", translated=int(translate), chars=len(text))
+                return text, confidence_from_segments(segments)
+            def traced_argos(text):
+                trace_stage(trace, frame, "argos-start", chars=len(text))
+                result = run_argos(text)
+                trace_stage(trace, frame, "argos-text", chars=len(result))
+                return result
             if engine == "whisper":
                 argos = None  # Release Argos weights when returning to Whisper.
             if not coordinator.lock.acquire(blocking=False):
+                trace_stage(trace, frame, "model-busy")
                 print("{}", flush=True)
                 continue
             try:
                 if coordinator.model is None:
+                    trace_stage(trace, frame, "model-missing")
                     print("{}", flush=True)
                     continue
-                pair = translate(engine, c["source"], decode, run_argos,
+                pair = translate(engine, c["source"], decode, traced_argos,
                                  lambda text, confidence: reject_text(text, speech, confidence))
             finally:
                 coordinator.lock.release()
             if not pair:
+                trace_stage(trace, frame, "text-rejected")
                 print("{}", flush=True)
                 continue
             original, translated = pair
+            trace_stage(trace, frame, "piper-start", chars=len(translated))
             output = io.BytesIO()
             with wave.open(output, "wb") as dst:
                 voice.synthesize_wav(translated, dst)
             raw_audio = output.getvalue()
+            trace_stage(trace, frame, "piper-wav", wav_bytes=len(raw_audio))
             if wav_output:
                 clip = wav_packet(raw_audio)
             else:
@@ -132,6 +158,7 @@ def main():
                 if not mp3:
                     raise ValueError("empty synthesized audio")
                 clip = {"mp3": base64.b64encode(mp3).decode("ascii")}
+            trace_stage(trace, frame, "worker-output")
             print(json.dumps(dict(es=original, en=translated, source_lang=c["source"] if c["source"] != "auto" else "und",
                                   target_lang="en", translation_engine=engine, **clip)), flush=True)
         except PcmWavLimitError as exc:

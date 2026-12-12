@@ -119,7 +119,8 @@ def run(feeder, module, data, work, state_root, ip, pcm, *, offline):
     env = {k:v for k,v in os.environ.items() if not k.upper().startswith(("OBS_LAN_","ONLY_CI_"))
            and k.upper() not in {"HTTP_PROXY","HTTPS_PROXY","ALL_PROXY","NO_PROXY"}}
     env.update(LOCALAPPDATA=str(state_root.parent),HOME=str(state_root.parent),
-               OBS_LAN_FIXTURE_REQUIRE_KEY="1",OBS_LAN_FIXTURE_MODEL="base")
+               OBS_LAN_FIXTURE_REQUIRE_KEY="1",OBS_LAN_FIXTURE_MODEL="base",
+               OBS_LAN_PILOT_TRACE="1")
     if offline:
         env.update(HTTP_PROXY=PROXY,HTTPS_PROXY=PROXY,ALL_PROXY=PROXY,NO_PROXY="")
     opener = build_opener(ProxyHandler({}))
@@ -204,6 +205,11 @@ def run(feeder, module, data, work, state_root, ip, pcm, *, offline):
             if path and path.is_file():
                 msg=path.read_text(errors="replace")[-1800:]
                 print(f"{phase_name}/{name}: "+re.sub(r"(?i)key=[0-9a-f]{32}","key=[redacted]",msg),file=sys.stderr)
+        if session and (session/"pilot.log").is_file():
+            points = [line for line in (session/"pilot.log").read_text(errors="replace").splitlines()
+                      if line.startswith("speech-trace ")]
+            for point in points[-60:]:
+                print(f"{phase_name}: {point}", file=sys.stderr)
         markers = {name: (controls/name).is_file() for name in ("feed-1","fed-1","packet-1","feed-2","fed-2","packet-2")}
         print(f"{phase_name}: feeder exit={process.poll()}, phase markers={markers}",file=sys.stderr)
         print(log.read_text(errors="replace")[-2500:],file=sys.stderr)

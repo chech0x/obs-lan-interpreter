@@ -91,16 +91,29 @@ fn end_audio(blocks:&mpsc::SyncSender<Vec<i16>>,phrases:Vec<Vec<i16>>) {
 fn read_audio(mut stream:TcpStream,blocks:&mpsc::SyncSender<Vec<i16>>)->io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(8)))?;
     let mut input=PhraseInput::new(600,7_000,90);
+    let trace=env::var("OBS_LAN_PILOT_TRACE").as_deref()==Ok("1");
+    let mut blocks_read=0u64;
+    let mut phrases_cut=0usize;
+    if trace { eprintln!("speech-trace stage=ingress-connected"); }
     loop{
         let mut raw=[0u8;960*4];
         if let Err(e)=stream.read_exact(&mut raw){
-            end_audio(blocks,input.finish());
+            let final_phrases=input.finish();
+            phrases_cut+=final_phrases.len();
+            if trace { eprintln!("speech-trace stage=ingress-ended blocks={blocks_read} phrases={phrases_cut}"); }
+            end_audio(blocks,final_phrases);
             if matches!(e.kind(),io::ErrorKind::UnexpectedEof|io::ErrorKind::TimedOut|io::ErrorKind::WouldBlock){return Ok(());}
             return Err(e)
         }
         let mut samples=[0.;960];
         for (a,b) in samples.iter_mut().zip(raw.chunks_exact(4)) { *a=f32::from_le_bytes(b.try_into().unwrap()); }
-        end_audio(blocks,input.push(&samples));
+        blocks_read+=1;
+        let ready=input.push(&samples);
+        phrases_cut+=ready.len();
+        if trace && (blocks_read==1 || !ready.is_empty()) {
+            eprintln!("speech-trace stage=ingress-block blocks={blocks_read} phrases={phrases_cut}");
+        }
+        end_audio(blocks,ready);
     }
 }
 fn worker(rx:mpsc::Receiver<Vec<i16>>,pubsub:Broadcast,commands:Vec<String>,ready_flag:Arc<AtomicBool>,model_status:ModelStatus)->io::Result<()>{
