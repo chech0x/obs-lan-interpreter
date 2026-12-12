@@ -44,6 +44,11 @@ try {
     & lib.exe /nologo /def:obs-import.def /machine:x64 /out:obs-import.lib
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+    & cl.exe /nologo /std:c11 /MT /O2 /W4 (Join-Path $PSScriptRoot 'test-windows-pcm-socket.c') /link /OUT:test-windows-pcm-socket.exe Ws2_32.lib
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    & .\test-windows-pcm-socket.exe
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
     $module = 'obs-lan-interpreter.dll'
     $inc = "/I$sdk"
     $local = "/I$PSScriptRoot"

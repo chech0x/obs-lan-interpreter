@@ -3,6 +3,7 @@
 #include "panel-windows.h"
 #endif
 #include <winsock2.h>
+#include "windows-pcm-socket.h"
 #include <windows.h>
 #include <process.h>
 #include <stdlib.h>
@@ -166,17 +167,21 @@ static unsigned __stdcall pilot_sender(void *opaque) {
     if (!port || port>65535 || (override && (end==override || *end))) { WSACleanup(); return 0; }
     addr.sin_family=AF_INET; addr.sin_addr.s_addr=htonl(INADDR_LOOPBACK);addr.sin_port=htons((unsigned short)port);
     struct lan_block buffer;
+    bool pending = false;
     float mono[LAN_CAPTURE_BLOCK];
     while(WaitForSingleObject(q->pilot_stop,0)==WAIT_TIMEOUT) {
         SOCKET s=socket(AF_INET,SOCK_STREAM,IPPROTO_TCP);
         if(s==INVALID_SOCKET || connect_guarded(s,&addr)) {
             if(s!=INVALID_SOCKET)closesocket(s);
+            pending=false;
             while(pilot_take(q,&buffer)){}
             WaitForSingleObject(q->pilot_stop,100);
             continue;
         }
         while(WaitForSingleObject(q->pilot_stop,0)==WAIT_TIMEOUT) {
-            if(!pilot_take(q,&buffer)){WaitForSingleObject(q->pilot_stop,8);continue;}
+            if(!pending && !pilot_take(q,&buffer)){WaitForSingleObject(q->pilot_stop,8);continue;}
+            if(pcm_socket_finished(s)){pending=true;break;}
+            pending=false;
             for(uint32_t i=0;i<buffer.frames;i++){
                 float sample=0.;
                 for(uint32_t ch=0;ch<buffer.channels;ch++)sample+=buffer.pcm[ch][i];
