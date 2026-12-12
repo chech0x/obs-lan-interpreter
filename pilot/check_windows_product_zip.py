@@ -204,6 +204,8 @@ def run(feeder, module, data, work, state_root, ip, pcm, *, offline):
             if path and path.is_file():
                 msg=path.read_text(errors="replace")[-1800:]
                 print(f"{phase_name}/{name}: "+re.sub(r"(?i)key=[0-9a-f]{32}","key=[redacted]",msg),file=sys.stderr)
+        markers = {name: (controls/name).is_file() for name in ("feed-1","fed-1","packet-1","feed-2","fed-2","packet-2")}
+        print(f"{phase_name}: feeder exit={process.poll()}, phase markers={markers}",file=sys.stderr)
         print(log.read_text(errors="replace")[-2500:],file=sys.stderr)
         raise
     finally:

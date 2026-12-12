@@ -14,6 +14,16 @@ static void verify(void *unused,obs_source_t *source,const struct audio_data *a,
     (void)unused;(void)source;
     passed=!muted&&a->data[0]&&a->frames==expected_count&&!memcmp(a->data[0],expected,a->frames*sizeof(float));
 }
+static void output_frames(obs_source_t *src, const float *samples, size_t n, uint64_t timestamp,
+                          uint64_t *nframes, unsigned *differences) {
+    struct obs_source_audio audio = {.data={(const uint8_t *)samples},.frames=(uint32_t)n,
+        .speakers=SPEAKERS_MONO,.format=AUDIO_FORMAT_FLOAT_PLANAR,.samples_per_sec=48000,
+        .timestamp=timestamp};
+    expected=samples; expected_count=n; passed=false; obs_source_output_audio(src,&audio);
+    if (!passed) ++*differences;
+    *nframes += n;
+}
+
 #ifdef OBS_LAN_FIXTURE_STAGED_FEED
 static bool fixture_marker(const char *directory, const char *name) {
     char path[4096];
@@ -29,12 +39,16 @@ static bool fixture_marker(const char *directory, const char *name) {
 static void shutdown_barrier(void *unused) { (void)unused; }
 #endif
 
-static bool phase_ready(const char *directory, unsigned phase, obs_source_t *filter) {
+static bool phase_ready(const char *directory, unsigned phase, obs_source_t *filter,
+                        obs_source_t *src, uint64_t *next, uint64_t *nframes, unsigned *differences) {
     char marker[4096];
     int length = snprintf(marker, sizeof(marker), "%s/feed-%u", directory, phase);
     if (length < 0 || (size_t)length >= sizeof(marker)) return false;
     const uint64_t deadline = os_gettime_ns() + 620000000000ull;
     bool requested_argos = false;
+    const bool keep_audio_clock = phase == 2 && fixture_marker(directory,"windows-product-budget");
+    const float silence[480] = {0};
+    uint64_t silent_blocks = 0;
     while (os_gettime_ns() < deadline) {
         if (!requested_argos && phase == 2 && fixture_marker(directory, "click-argos")) {
             obs_properties_t *props = obs_source_properties(filter);
@@ -46,8 +60,20 @@ static bool phase_ready(const char *directory, unsigned phase, obs_source_t *fil
             if (props) obs_properties_destroy(props);
         }
         FILE *f = fopen(marker, "rb");
-        if (f) { fclose(f); return true; }
-        os_sleep_ms(50);
+        if (f) {
+            fclose(f);
+            if (keep_audio_clock)
+                printf("OBS fixture delivered %llu contiguous silent blocks between engines\n", (unsigned long long)silent_blocks);
+            return true;
+        }
+        if (keep_audio_clock) {
+            output_frames(src,silence,480,*next,nframes,differences);
+            ++silent_blocks;
+            *next += 10000000ull;
+            os_sleepto_ns(*next);
+        } else {
+            os_sleep_ms(50);
+        }
     }
     return false;
 }
@@ -126,11 +152,12 @@ int main(int argc,char **argv){
     unsigned repeats = 1;
 #ifdef OBS_LAN_FIXTURE_STAGED_FEED
     repeats = 2;
+    uint64_t next = 0;
 #endif
     float samples[480];
     for (unsigned phase = 1; phase <= repeats; ++phase) {
 #ifdef OBS_LAN_FIXTURE_STAGED_FEED
-        if (!phase_ready(argv[4], phase, filter)) return 17;
+        if (!phase_ready(argv[4], phase, filter, src, &next, &nframes, &differences)) return 17;
         obs_properties_t *live = obs_source_properties(filter);
         obs_property_t *ready = live ? obs_properties_get(live, "radio_status") : NULL;
         bool active = ready && strstr(obs_property_description(ready), "Radio activa");
@@ -155,18 +182,17 @@ int main(int argc,char **argv){
         rewind(in);
 #endif
         uint64_t now = os_gettime_ns(), phase_frames = 0;
+#ifdef OBS_LAN_FIXTURE_STAGED_FEED
+        if (phase == 2 && fixture_marker(argv[4], "windows-product-budget")) now = next;
+#endif
         size_t n;
         while((n=fread(samples,sizeof(float),480,in))>0){
-            struct obs_source_audio audio={.data={(const uint8_t *)samples},.frames=(uint32_t)n,
-              .speakers=SPEAKERS_MONO,.format=AUDIO_FORMAT_FLOAT_PLANAR,.samples_per_sec=48000,
-              .timestamp=now+phase_frames*1000000000ull/48000};
-            expected=samples;expected_count=n;passed=false;obs_source_output_audio(src,&audio);
-            if(!passed)++differences;
-            nframes+=n;
+            output_frames(src,samples,n,now+phase_frames*1000000000ull/48000,&nframes,&differences);
             phase_frames+=n;
             os_sleepto_ns(now+phase_frames*1000000000ull/48000);
         }
 #ifdef OBS_LAN_FIXTURE_STAGED_FEED
+        next = now+phase_frames*1000000000ull/48000;
         char done[4096];
         int length = snprintf(done, sizeof(done), "%s/fed-%u", argv[4], phase);
         if (length < 0 || (size_t)length >= sizeof(done)) return 18;
