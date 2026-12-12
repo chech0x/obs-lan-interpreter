@@ -32,7 +32,7 @@ def wav(audio):
     return struct.pack("<I", len(value)) + value
 
 
-def run(weights, voice_folder, argos=None, spanish_voice=None):
+def run(weights, voice_folder, argos=None, spanish_voice=None, holdout=None, silero=None):
     _, expected, size = FILES["ggml-base.bin"]
     assert matches(weights, expected, size), "use the verified local Whisper Base file"
     voice = checked_voice(voice_folder)
@@ -94,8 +94,7 @@ def run(weights, voice_folder, argos=None, spanish_voice=None):
                     assert 0 < duration <= 10
                     print(f"{label}: {engine} produced {duration:.2f}s English PCM")
 
-                if spanish_voice:
-                    from benchmark_speech import evaluate
+                if spanish_voice or holdout:
                     def reply_to(data, engine):
                         settings.write_text(json.dumps({"translation_engine": engine, "source": "es"}))
                         worker.stdin.write(wav(data))
@@ -103,7 +102,12 @@ def run(weights, voice_folder, argos=None, spanish_voice=None):
                         line = output.get(timeout=50)
                         assert line is not None, "worker ended early"
                         return json.loads(line)
-                    evaluate(reply_to, spanish_voice, argos is not None)
+                    if holdout:
+                        from benchmark_holdout import evaluate
+                        evaluate(reply_to, holdout, silero, argos is not None)
+                    else:
+                        from benchmark_speech import evaluate
+                        evaluate(reply_to, spanish_voice, argos is not None)
                     worker.stdin.close()
                     assert worker.wait(timeout=10) == 0
                     return
@@ -130,7 +134,12 @@ if __name__ == "__main__":
     parser.add_argument("voice_folder", type=Path)
     parser.add_argument("--argos", type=Path)
     parser.add_argument("--benchmark-spanish-voice", type=Path)
+    parser.add_argument("--holdout", type=Path)
+    parser.add_argument("--silero-holdout-model", type=Path)
     args = parser.parse_args()
+    if bool(args.holdout) != bool(args.silero_holdout_model) or (args.holdout and args.benchmark_spanish_voice):
+        parser.error("Specify both holdout flags, or the synthetic Spanish voice, not both")
     run(args.weights.resolve(), args.voice_folder.resolve(),
         args.argos.resolve() if args.argos else None,
-        args.benchmark_spanish_voice.resolve() if args.benchmark_spanish_voice else None)
+        args.benchmark_spanish_voice.resolve() if args.benchmark_spanish_voice else None,
+        args.holdout, args.silero_holdout_model)

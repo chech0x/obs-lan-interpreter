@@ -77,3 +77,48 @@ freely reusable recordings and a holdout before changing production defaults.
 The “familia” error occurs in the shared Spanish transcription, before Argos.
 These counts are per synthetic fixture, not population rates; the scorecard
 does not measure microphone behavior, chunk segmentation, OBS or LAN delivery.
+
+### Independently licensed holdout: experimental second VAD
+
+This is a **benchmark-only** option, not part of the plugin or installer.
+Save the original files locally under these names (the script checks SHA-256):
+
+- `solo.ogg`: [Gracias (español)](https://commons.wikimedia.org/wiki/File:Gracias_(espa%C3%B1ol).ogg), Poniol60, CC BY-SA 3.0.
+- `context.wav`: [Muchas gracias](https://commons.wikimedia.org/wiki/File:LL-Q1321_(spa)-Mentxuwiki-muchas_gracias.wav), Mentxuwiki/Lingua Libre, CC0.
+- `piano.ogg`: [E-flat major piano](https://commons.wikimedia.org/wiki/File:Eb_major_piano.ogg), ROUX, CC0.
+- `silero_vad.onnx`: Obtain the exact [Silero v6.2.3 official repository file](https://github.com/snakers4/silero-vad/blob/5cd7945676eb32225748052e2e6a0580e4686a08/src/silero_vad/data/silero_vad.onnx), MIT, SHA-256 pinned in the benchmark.
+
+Append `--holdout <directory-of-audio> --silero-holdout-model <silero_vad.onnx>`
+to the local smoke command, without the synthetic Spanish voice flag. The
+script requires ffmpeg to read the public samples, uses the staged Piper
+ONNX runtime on one CPU thread, and does not download anything. The trial
+adds a second check only for chunks the current gate admits, requiring two
+consecutive 32 ms frames with probability at least 0.55. The real worker is
+run once per input/engine; because the candidate acts only as a veto and
+does not edit audio, the comparison derives candidate output by masking the
+real worker decision. No audio is redistributed in this repository.
+
+| Independent fixture | Current gate + real worker (both paths) | With experimental veto |
+| --- | --- | --- |
+| Acoustic piano, first 4 s | False audio | Suppressed |
+| Same acoustic piano, next 4 s | False audio | False audio |
+| Independent synthetic friction pulses | False audio | Suppressed |
+| Standalone “Gracias”, normal | Correct | Correct |
+| Standalone “Gracias”, quiet | No output | No output |
+| “Muchas gracias”, quiet | Correct | Correct |
+| “Gracias” over piano | No output | No output |
+| “Muchas gracias” over piano | Correct | Correct |
+
+That is **3→1 false emissions on 3 non-speech fixtures**, with **3/5**
+correct speech clips in both conditions. Both acoustic gates admitted all
+5 speech fixtures, so the two remaining misses occurred after admission.
+In this run the second check took 2–5 ms when it found consecutive voice
+frames early and 16–18 ms when checking a full four-second negative on the
+Windows test CPU. This one performance datapoint excludes model load.
+
+Keep the veto experimental: one piano passage still triggers it and an
+earlier standalone Silero test also admitted a sustained synthetic chord.
+There is no independent real singing in this holdout; two piano windows
+come from one recording and are not independent samples. Next expand the
+corpus to additional freely licensed speakers and music/singing, then
+measure the two post-admission short-phrase failures separately.
