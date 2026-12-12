@@ -57,7 +57,8 @@ def exercise(binary, foreign=None):
                 child.terminate()
                 child.wait(timeout=3)
         def write_qr(link, path):
-            generated.append(link)
+            if path.name == "qr.png":
+                generated.append(link)
             path.write_bytes(b"constant test QR")
         def check(link, token):
             if foreign:

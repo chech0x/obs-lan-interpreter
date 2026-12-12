@@ -1,15 +1,22 @@
 #ifdef _WIN32
+#if defined(_WIN32) && defined(OBS_LAN_WINDOWS_DOCK)
+#include "panel-windows.h"
+#endif
 #include <winsock2.h>
 #include <windows.h>
 #include <process.h>
 #include <stdlib.h>
 #pragma comment(lib,"ws2_32.lib")
+#pragma comment(lib,"user32.lib")
 #elif defined(__APPLE__)
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <poll.h>
+#include <spawn.h>
+#include <sys/wait.h>
+extern char **environ;
 #include <pthread.h>
 #include <stdlib.h>
 #include <sys/socket.h>
@@ -27,17 +34,22 @@ struct capture_state {
 #ifdef _WIN32
     HANDLE pilot_stop;
     HANDLE pilot_thread;
+#ifdef OBS_LAN_WINDOWS_DOCK
+    bool panel_activation_notified;
+#endif
 #elif defined(__APPLE__)
     pthread_t pilot_thread;
     atomic_bool pilot_stop;
     bool pilot_started;
+#endif
+#if defined(__APPLE__) || defined(OBS_LAN_BUNDLED_COMPANION)
     char model_status[320];
     bool model_error;
+#endif
 #if defined(OBS_LAN_BUNDLED_COMPANION)
     const char *native_status;
     bool native_argos;
     const char *native_argos_status;
-#endif
 #endif
     obs_source_t *source;
     float status_elapsed;
@@ -51,7 +63,7 @@ struct capture_state {
 
 OBS_DECLARE_MODULE()
 
-#if defined(__APPLE__) && defined(OBS_LAN_BUNDLED_COMPANION)
+#if defined(OBS_LAN_BUNDLED_COMPANION)
 #include "native_macos.h"
 
 static bool uses_native_pilot(void) {
@@ -93,14 +105,25 @@ static bool native_argos_prepare_button(obs_properties_t *props, obs_property_t 
     return false;
 }
 
+#ifdef OBS_LAN_MAC_DOCK
+void lan_macos_panel_install(void);
+void lan_macos_panel_remove(void);
+void lan_macos_panel_request_open(void);
+#endif
+
 void obs_module_unload(void) {
+#ifdef OBS_LAN_MAC_DOCK
+    lan_macos_panel_remove();
+#elif defined(_WIN32) && defined(OBS_LAN_WINDOWS_DOCK)
+    lan_windows_panel_remove();
+#endif
     lan_native_stop();
 }
 #endif
 
 #if defined(_WIN32) || defined(__APPLE__)
 static const char *pilot_setting_path(const char *name) {
-#if defined(__APPLE__) && defined(OBS_LAN_BUNDLED_COMPANION)
+#if defined(OBS_LAN_BUNDLED_COMPANION)
     if (uses_native_pilot()) return lan_native_path(name);
 #endif
     return getenv(name);
@@ -254,13 +277,14 @@ static const char *capture_name(void *type) { (void)type; return "LAN Interprete
 static void capture_defaults(obs_data_t *settings) {
     obs_data_set_default_string(settings, "source_language", "es");
     obs_data_set_default_string(settings, "target_language", "en");
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(OBS_LAN_BUNDLED_COMPANION)
     obs_data_set_default_string(settings, "whisper_model", "base");
 #else
     obs_data_set_default_string(settings, "whisper_model", "small");
 #endif
     obs_data_set_default_string(settings, "keywords", "");
-#ifdef __APPLE__
+    obs_data_set_default_string(settings, "fixed_lan_access", "radio-overlays");
+#if defined(__APPLE__) || defined(OBS_LAN_BUNDLED_COMPANION)
     obs_data_set_default_string(settings, "translation_engine", "whisper");
 #endif
 }
@@ -272,14 +296,14 @@ static void capture_update(void *opaque, obs_data_t *settings) {
     const char *path = pilot_setting_path("OBS_LAN_PILOT_SETTINGS");
     if (!pilot_started(q) || !path || !*path) return;
     obs_data_t *data = obs_data_create();
-    const char *keys[] = {"source_language", "target_language", "whisper_model", "keywords"
-#ifdef __APPLE__
+    const char *keys[] = {"source_language", "target_language", "whisper_model", "keywords", "fixed_lan_access"
+#if defined(__APPLE__) || defined(OBS_LAN_BUNDLED_COMPANION)
         , "translation_engine"
 #endif
     };
     for (size_t i = 0; i < sizeof(keys)/sizeof(*keys); ++i)
         obs_data_set_string(data, keys[i], obs_data_get_string(settings, keys[i]));
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(OBS_LAN_BUNDLED_COMPANION)
     obs_data_set_int(data, "model_retry", obs_data_get_int(settings, "model_retry"));
 #endif
     if (!obs_data_save_json_safe(data, path, "tmp", NULL))
@@ -318,7 +342,7 @@ static bool refresh_radio(obs_properties_t *props, obs_property_t *button, void 
     return true;
 }
 
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(OBS_LAN_BUNDLED_COMPANION)
 static bool model_label(struct capture_state *q, char *label, size_t cap) {
     const char *path = pilot_setting_path("OBS_LAN_PILOT_MODEL_STATE");
     snprintf(label, cap, "Whisper: esperando al motor local");
@@ -365,8 +389,123 @@ static bool retry_model(obs_properties_t *props, obs_property_t *button, void *o
     return false;
 }
 #endif
+#if defined(_WIN32) || defined(__APPLE__)
+static bool caption_url(const char *mode,const char *suffix,char *out,size_t capacity){
+    const char *settings=pilot_setting_path("OBS_LAN_PILOT_SETTINGS");
+    if(!settings||!*settings)return false;
+    char path[8192];
+    int n=snprintf(path,sizeof path,"%s.captions",settings);
+    if(n<0||n>=(int)sizeof path)return false;
+    obs_data_t *data=obs_data_create_from_json_file(path);
+    if(!data)return false;
+    const char *origin=obs_data_get_string(data,"origin");
+    const char *query=obs_data_get_string(data,"query");
+    const char *host=!strncmp(origin,"http://",7)?origin+7:NULL;
+    bool valid=host&&*host&&strspn(host,"0123456789.:")==strlen(host)&&strchr(host,':')&&
+        !strncmp(query,"key=",4)&&strlen(query)==36&&strspn(query+4,"0123456789abcdef")==32;
+    bool fixed=!strcmp(mode,"radio-overlays")||(!strcmp(mode,"overlays")&&strcmp(suffix,"/"));
+    n=valid?snprintf(out,capacity,"%s%s%s%s",origin,suffix,fixed?"":"?",fixed?"":query):-1;
+    obs_data_release(data);
+    return n>=0&&(size_t)n<capacity;
+}
+
+static bool put_caption_clipboard(const char *value){
+#ifdef _WIN32
+    const size_t size=strlen(value)+1;
+    HGLOBAL data=GlobalAlloc(GMEM_MOVEABLE,size);
+    if(!data)return false;
+    char *slot=GlobalLock(data);
+    if(!slot){GlobalFree(data);return false;}
+    memcpy(slot,value,size);GlobalUnlock(data);
+    HWND owner=GetActiveWindow();
+    if(!owner)owner=GetForegroundWindow();
+    DWORD owner_pid=0;
+    if(owner)GetWindowThreadProcessId(owner,&owner_pid);
+    if(!owner||owner_pid!=GetCurrentProcessId()||!OpenClipboard(owner)){GlobalFree(data);return false;}
+    const bool ok=EmptyClipboard()&&SetClipboardData(CF_TEXT,data)!=NULL;
+    CloseClipboard();
+    if(!ok)GlobalFree(data);
+    return ok;
+#else
+    // Trusted system binary; no shell interpolation and private input on stdin.
+    int pair[2];
+    if(pipe(pair))return false;
+    posix_spawn_file_actions_t actions;
+    if(posix_spawn_file_actions_init(&actions)){close(pair[0]);close(pair[1]);return false;}
+    int err=posix_spawn_file_actions_adddup2(&actions,pair[0],STDIN_FILENO);
+    if(!err)err=posix_spawn_file_actions_addclose(&actions,pair[1]);
+    pid_t pid=0;
+    char *const argv[]={"/usr/bin/pbcopy",NULL};
+    if(!err)err=posix_spawn(&pid,argv[0],&actions,NULL,argv,environ);
+    posix_spawn_file_actions_destroy(&actions);close(pair[0]);
+    if(err){close(pair[1]);return false;}
+    size_t length=strlen(value);
+    /* Avoid SIGPIPE if the clipboard helper quits before consuming the URL. */
+    if(fcntl(pair[1],F_SETNOSIGPIPE,1)<0){close(pair[1]);while(waitpid(pid,NULL,0)<0&&errno==EINTR){}return false;}
+    ssize_t wrote=write(pair[1],value,length);close(pair[1]);
+    int status=0;pid_t waited;
+    do{waited=waitpid(pid,&status,0);}while(waited<0&&errno==EINTR);
+    return wrote==(ssize_t)length&&waited==pid&&WIFEXITED(status)&&WEXITSTATUS(status)==0;
+#endif
+}
+static bool copy_caption_link(obs_properties_t *props,obs_property_t *button,void *opaque){
+    (void)props;
+    struct capture_state *q=opaque;
+    if(!q)return false;
+    const char *name=obs_property_name(button);
+    const char *suffix=!strcmp(name,"copy_original_caption")?"/captions/original":
+        !strcmp(name,"copy_translated_caption")?"/captions/translated":"/";
+    obs_data_t *settings=obs_source_get_settings(q->source);
+    char url[512];
+    const bool ok=caption_url(obs_data_get_string(settings,"fixed_lan_access"),suffix,url,sizeof url)&&put_caption_clipboard(url);
+    obs_data_release(settings);
+    if(ok)obs_property_set_description(button,"Copiado");
+    return ok;
+}
+
+static bool caption_link_rows(obs_properties_t *p,obs_property_t *unused,obs_data_t *settings){
+    (void)unused;
+    const char *mode=obs_data_get_string(settings,"fixed_lan_access");
+    const char *ids[]={"original_caption_url","translated_caption_url","fixed_listener_url"};
+    const char *suffixes[]={"/captions/original","/captions/translated","/"};
+    const char *names[]={"Original","Traducido","Radio"};
+    for(size_t i=0;i<3;++i){
+        obs_property_t *prop=obs_properties_get(p,ids[i]);
+        if(!prop)continue;
+        char url[512], display[600];
+        if(caption_url(mode,suffixes[i],url,sizeof url))snprintf(display,sizeof display,"%s: %s",names[i],url);
+        else snprintf(display,sizeof display,"%s: inicia la radio y vuelve a abrir el filtro",names[i]);
+        obs_property_set_description(prop,display);
+    }
+    return true;
+}
+#endif
+
 static obs_properties_t *capture_properties(void *opaque) {
     obs_properties_t *p = obs_properties_create();
+#if defined(_WIN32) || defined(__APPLE__)
+    obs_property_t *access=obs_properties_add_list(p,"fixed_lan_access","Acceso local (red LAN)",
+        OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
+    obs_property_list_add_string(access,"Radio + overlays sin clave (predeterminado)","radio-overlays");
+    obs_property_list_add_string(access,"Solo overlays sin clave","overlays");
+    obs_property_list_add_string(access,"Con clave","key");
+    obs_property_set_modified_callback(access,caption_link_rows);
+    obs_property_t *warn=obs_properties_add_text(p,"caption_access_warning",
+        "Sin clave, cualquiera en la misma red puede acceder a los contenidos habilitados. Usa una red de confianza.",OBS_TEXT_INFO);
+    obs_property_text_set_info_type(warn,OBS_TEXT_INFO_WARNING);
+    obs_properties_add_text(p,"original_caption_url","Original: esperando radio",OBS_TEXT_INFO);
+    obs_properties_add_button(p,"copy_original_caption","Copiar URL del original",copy_caption_link);
+    obs_properties_add_text(p,"translated_caption_url","Traducido: esperando radio",OBS_TEXT_INFO);
+    obs_properties_add_button(p,"copy_translated_caption","Copiar URL del traducido",copy_caption_link);
+    obs_properties_add_text(p,"fixed_listener_url","Radio: esperando radio",OBS_TEXT_INFO);
+    obs_properties_add_button(p,"copy_radio_listener","Copiar URL de la radio",copy_caption_link);
+    struct capture_state *caption_state=opaque;
+    if(caption_state){
+        obs_data_t *saved=obs_source_get_settings(caption_state->source);
+        caption_link_rows(p,NULL,saved);obs_data_release(saved);
+    }
+#endif
+
     obs_property_t *src = obs_properties_add_list(p, "source_language", "Idioma de origen",
         OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
     obs_property_list_add_string(src, "Espa\xC3\xB1ol", "es");
@@ -388,11 +527,11 @@ static obs_properties_t *capture_properties(void *opaque) {
     obs_property_set_long_description(keywords, "Ejemplo: ENFA, familia, Gracias al Se\xC3\xB1or. Son pistas, no sustituciones.");
     obs_property_t *model = obs_properties_add_list(p, "whisper_model", "Modelo de Whisper",
         OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(OBS_LAN_BUNDLED_COMPANION)
     obs_property_list_add_string(model, "Tiny", "tiny");
 #endif
     obs_property_list_add_string(model, "Base", "base");
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(OBS_LAN_BUNDLED_COMPANION)
     obs_property_list_add_string(model, "Small Q5 (190 MB)", "small-q5_1");
     obs_property_list_add_string(model, "Small (488 MB)", "small");
     obs_property_list_add_string(model, "Medium Q5 (539 MB; experimental)", "medium-q5_0");
@@ -403,7 +542,7 @@ static obs_properties_t *capture_properties(void *opaque) {
     obs_property_list_add_string(model, "Medium", "medium");
     obs_property_list_add_string(model, "Large v3", "large-v3");
 #endif
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(OBS_LAN_BUNDLED_COMPANION)
     char model_progress[320];
     bool model_error = model_label(opaque, model_progress, sizeof(model_progress));
     obs_properties_add_text(p, "model_progress", model_progress, OBS_TEXT_INFO);
@@ -421,7 +560,7 @@ static obs_properties_t *capture_properties(void *opaque) {
     obs_property_t *status = obs_properties_add_button(p, "radio_status",
         radio_label(radio_is_active(opaque)), refresh_radio);
     obs_property_set_long_description(status, "Estado del servicio de radio. Pulsa para comprobarlo de nuevo.");
-#if defined(__APPLE__) && defined(OBS_LAN_BUNDLED_COMPANION)
+#if defined(OBS_LAN_BUNDLED_COMPANION)
     if (uses_native_pilot()) {
         obs_properties_add_text(p, "native_radio_info", lan_native_status(), OBS_TEXT_INFO);
 #ifdef OBS_LAN_THIN_COMPANION
@@ -446,13 +585,26 @@ static obs_properties_t *capture_properties(void *opaque) {
 }
 
 static void capture_tick(void *opaque, float seconds) {
+#ifdef OBS_LAN_MAC_DOCK
+    struct capture_state *activation=opaque;
+    if (activation && pilot_started(activation) && obs_source_enabled(activation->source)
+        && uses_native_pilot())
+        lan_macos_panel_request_open(); /* Qt applies the request once on the main thread. */
+#elif defined(_WIN32) && defined(OBS_LAN_WINDOWS_DOCK)
+    struct capture_state *activation=opaque;
+    if(activation&&!activation->panel_activation_notified&&pilot_started(activation)&&
+       obs_source_enabled(activation->source)&&uses_native_pilot()){
+        activation->panel_activation_notified=true;
+        lan_windows_panel_request_open(); /* audio/video thread: atomic request only */
+    }
+#endif
     struct capture_state *q = opaque;
     q->status_elapsed += seconds;
     if (q->status_elapsed < 1.0f) return;
     q->status_elapsed = 0;
     bool active = radio_is_active(q);
     bool changed = active != q->status_active;
-#if defined(__APPLE__) && defined(OBS_LAN_BUNDLED_COMPANION)
+#if defined(OBS_LAN_BUNDLED_COMPANION)
     if (uses_native_pilot()) {
         const char *native_status = lan_native_status();
         bool argos_ready = lan_native_argos();
@@ -465,7 +617,7 @@ static void capture_tick(void *opaque, float seconds) {
     }
 #endif
     q->status_active = active;
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(OBS_LAN_BUNDLED_COMPANION)
     char label[sizeof(q->model_status)];
     bool error = model_label(q, label, sizeof(label));
     if (error != q->model_error || strcmp(label, q->model_status)) {
@@ -489,7 +641,17 @@ static void *capture_create(obs_data_t *config, obs_source_t *source) {
     state->rate = config_audio.samples_per_sec;
 #ifdef _WIN32
     const char *flag=getenv("OBS_LAN_PILOT");
-    if (flag && !strcmp(flag,"1") && state->rate==48000) {
+    bool available=flag && !strcmp(flag,"1");
+#if defined(OBS_LAN_BUNDLED_COMPANION)
+#ifdef OBS_LAN_NATIVE_WINDOWS_TEST
+    const bool test_capture_only=getenv("OBS_LAN_NATIVE_CAPTURE_ONLY")!=NULL;
+#else
+    const bool test_capture_only=false;
+#endif
+    if (uses_native_pilot() && state->rate==48000 && !test_capture_only)
+        available=start_native_pilot();
+#endif
+    if (available && state->rate==48000) {
         state->pilot_stop=CreateEventW(NULL,TRUE,FALSE,NULL);
         if (state->pilot_stop)
             state->pilot_thread=(HANDLE)_beginthreadex(NULL,0,pilot_sender,state,0,NULL);
@@ -576,5 +738,10 @@ MODULE_EXPORT bool lan_capture_take(obs_source_t *filter, struct lan_block *out)
 }
 bool obs_module_load(void) {
     obs_register_source(&capture_filter);
+#ifdef OBS_LAN_MAC_DOCK
+    lan_macos_panel_install();
+#elif defined(_WIN32) && defined(OBS_LAN_WINDOWS_DOCK)
+    lan_windows_panel_install();
+#endif
     return true;
 }

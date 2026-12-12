@@ -23,7 +23,7 @@ from mac_translation import translate
 from native_argos import ready_for_worker
 from argos_overlay import activate
 from wav_packet import PcmWavLimitError, wav_packet
-from speech_gate import speech_fraction, has_speech, boilerplate
+from speech_gate import analyze, confidence_from_segments, reject_text
 
 MODELS = ("base", "small", "small-q5_1", "medium-q5_0", "large-v3-q5_0")
 
@@ -91,17 +91,16 @@ def main():
         try:
             c = config()
             pcm_bytes = pcm(data)
-            frames, fraction = speech_fraction(pcm_bytes)
-            if not has_speech(frames, fraction):
+            speech = analyze(pcm_bytes)
+            if not speech.admitted:
                 print("{}", flush=True)
                 continue
             audio = np.frombuffer(pcm_bytes, dtype="<i2").astype(np.float32) / 32768
             common = dict(language=c["source"], initial_prompt=c["hint"],
-                          no_context=True, no_timestamps=True, suppress_nst=True)
+                          no_context=True, no_timestamps=True, suppress_nst=True, temperature_inc=0.)
             def decode(translate):
                 segments = coordinator.model.transcribe(audio, translate=translate, extract_probability=True, **common)
-                probability = max((s.probability for s in segments if np.isfinite(s.probability)), default=0.)
-                return " ".join(seg.text for seg in segments).strip(), probability
+                return " ".join(seg.text for seg in segments).strip(), confidence_from_segments(segments)
             engine = c.get("translation_engine", "whisper")
             if engine == "whisper":
                 argos = None  # Release Argos weights when returning to Whisper.
@@ -113,7 +112,7 @@ def main():
                     print("{}", flush=True)
                     continue
                 pair = translate(engine, c["source"], decode, run_argos,
-                                 lambda text, confidence: boilerplate(text, fraction, confidence))
+                                 lambda text, confidence: reject_text(text, speech, confidence))
             finally:
                 coordinator.lock.release()
             if not pair:

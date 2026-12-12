@@ -39,13 +39,23 @@ class ThinSourceReceipt(unittest.TestCase):
                 ("xcrun", "clang", "--version"): b"Apple clang fixture",
                 ("git", "archive", "--format=tar", COMMIT): mem.getvalue(),
             }
+            def fixture_vendor(args, **kwargs):
+                self.assertEqual(args[:-1], ["cargo", "vendor", "--locked", "--offline", "--versioned-dirs"])
+                self.assertTrue(kwargs["check"])
+                crate = Path(args[-1]) / "synthetic-crate-1.0.0"
+                crate.mkdir(parents=True)
+                (crate / "LICENSE").write_text("fixture crate license", encoding="utf-8")
+
             with patch.object(release, "command", side_effect=lambda *args: outputs[args]), \
-                 patch.object(release.subprocess, "call", return_value=0):
+                 patch.object(release.subprocess, "call", return_value=0), \
+                 patch.object(release.subprocess, "run", side_effect=fixture_vendor):
                 source = release.build(work, resources, libobs, simde)
                 with tarfile.open(source) as archive:
                     self.assertIn("rust-src/library/std/src/lib.rs", archive.getnames())
                     self.assertIn("sdk/libobs/obs.h", archive.getnames())
                     self.assertIn("sdk/simde/x86/sse2.h", archive.getnames())
+                    self.assertIn("project/vendor/synthetic-crate-1.0.0/LICENSE", archive.getnames())
+                    self.assertIn(b'directory="vendor"', archive.extractfile("project/.cargo/config.toml").read())
                 record = json.loads((resources / "Licenses/BUILD-RECEIPT.json").read_text(encoding="utf8"))
                 self.assertEqual(record["project_commit"], COMMIT)
                 pkg = work / "native-private.pkg"

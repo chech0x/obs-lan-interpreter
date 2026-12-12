@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import tarfile
+from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 RUST = "1.100.1"
@@ -40,6 +41,22 @@ def tracked_is_safe(name):
             and not any(part.startswith(".env") or part.endswith((".key", ".pem", ".p12", ".pfx"))
                         for part in path.parts))
 
+
+def add_cargo_sources(out):
+    """Include exactly locked registry sources so the paired archive builds offline."""
+    with TemporaryDirectory(prefix="obs-interpreter-cargo-") as tmp:
+        tree=Path(tmp)/"vendor"
+        subprocess.run(["cargo","vendor","--locked","--offline","--versioned-dirs",str(tree)],
+                       cwd=ROOT,check=True,stdout=subprocess.DEVNULL)
+        if not tree.is_dir():
+            return
+        for p in sorted(tree.rglob("*")):
+            if p.is_symlink():
+                raise ValueError("Unexpected Cargo source symlink")
+            if p.is_file():
+                write_member(out,"project/vendor/"+p.relative_to(tree).as_posix(),p.read_bytes())
+        config=b'[source.crates-io]\nreplace-with="vendored-sources"\n[source.vendored-sources]\ndirectory="vendor"\n'
+        write_member(out,"project/.cargo/config.toml",config)
 
 def source_name(arch):
     return f"obs-lan-interpreter-{arch}-test-source.tar.gz"
@@ -98,10 +115,12 @@ def build(work, resources, libobs_source, simde_source, *, arch="arm64", intel_b
         "scope": f"Private macOS {arch} thin test; does not authorize distribution",
         "arch": arch,
         "cargo_lock_sha256": sha256(ROOT / "Cargo.lock"),
+        "cargo_dependencies": "Exact Cargo.lock registry sources and upstream licenses included under project/vendor",
         "rustc": rustc,
         "clang_version": command("xcrun", "clang", "--version").decode().splitlines()[0],
         "obs_buildspec": assets,
         "libobs_receipt": "External host-provided framework; not redistributed",
+        "qt_receipt": "QtCore, QtGui, QtWidgets linked from the pinned host OBS; Qt SDK is build-only and not redistributed",
         "third_party_runtime": "Fetched after installation; not part of this PKG",
     }
     sdist = legal = None
@@ -129,6 +148,7 @@ def build(work, resources, libobs_source, simde_source, *, arch="arm64", intel_b
             write_member(out, "vendor/" + sdist.name, sdist.read_bytes())
             for p in sorted(legal.iterdir()):
                 write_member(out, "vendor/licenses/" + p.name, p.read_bytes())
+        add_cargo_sources(out)
         write_member(out, "BUILD-RECEIPT.json", (json.dumps(receipt, sort_keys=True, indent=2)+"\n").encode())
     license_dir = resources / "Licenses"
     license_dir.mkdir(exist_ok=True)

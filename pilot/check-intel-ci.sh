@@ -36,7 +36,11 @@ PY
 "$driver" -E -s -B pilot/test_thin_handoff.py
 "$driver" -E -s -B pilot/test_intel_wheel_receipt.py
 "$driver" -E -s -B pilot/ci_extracted/test_packet_ack.py
+# The integration introduces pinned serde dependencies. Populate only the lock
+# before offline compilation and source vendoring; never resolve new versions.
+cargo fetch --locked
 cargo build --locked --offline --release --bin pilot
+"$driver" -E -s -B pilot/test_captions_transport.py "$PWD/target/release/pilot"
 lipo target/release/pilot -verify_arch x86_64
 # Scratch validator inputs only. Actual Intel cold HOME starts empty.
 mkdir "$scratch/voice-argument" "$scratch/whisper-argument"

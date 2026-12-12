@@ -1,0 +1,49 @@
+# OBS LAN Interpreter para Windows x64 - borrador de prueba
+
+Para OBS 33 con su formato actual de plugins. Usa **Extraer todo**, cierra OBS
+y copia la carpeta `obs-lan-interpreter` incluida bajo `plugins` al directorio:
+
+- OBS instalado: `%ProgramData%\obs-studio\plugins` (Windows puede pedir permiso).
+- OBS portable: `plugins` dentro de la carpeta de ese OBS portable.
+
+No se instala Python ni se descarga nada al copiar el plugin. No se modifica
+el firewall, perfiles, escenas ni la instalación de OBS. En primer uso, la
+preparación en segundo plano requiere internet y espacio para los componentes
+locales; no necesita WSL ni Docker. El filtro debe mostrar estado/progreso.
+Whisper, la voz Piper y Argos no se incluyen en el ZIP. Argos es opcional:
+el runtime extra y los modelos se preparan solo al elegirlo. Los cachés
+verificados pueden utilizarse sin conexión después de prepararlos.
+
+El ZIP privado no es un instalador firmado y no corresponde a un release
+publicado. Si Windows marca el archivo como descargado de Internet, verifica
+primero su SHA-256 y origen. Si tu política de PowerShell lo bloquea, respétala;
+no cambies la política global para instalarlo. Requiere el runtime VC++ que
+usa OBS en Windows; el ZIP no lo redistribuye.
+
+La descarga y el uso de Argos dependen de que la integración en el filtro
+esté incluida y validada. Este borrador no prueba el flujo de OBS completo
+ni autoriza publicar o distribuir un candidato. Resguarda el ZIP, sus fuentes
+y los dos SHA-256 de la misma ejecución. El proyecto usa GPL-3.0-o-posterior;
+consulta LICENSE y el aviso de Rust. OBS y los componentes descargados aparte
+no forman parte del ZIP y conservan sus licencias.
+
+## Panel de radio
+En OBS 33 para Windows abre **Paneles → OBS LAN Interpreter**. Arrastra la
+barra del panel fuera de OBS para dejarlo flotando o vuelve a acoplarlo.
+Muestra el estado de la radio y el modelo confirmado de Whisper. El QR y
+el enlace privado por IP aparecen solo cuando la radio está disponible.
+El panel no activa por sí solo el micrófono ni modifica la salida de OBS:
+añade el filtro LAN Interpreter a la fuente que quieras traducir.
+
+### Apertura del panel
+
+En Windows, la primera vez que se activa un filtro en una sesión de OBS, el
+panel de radio se abre flotante. Cerrarlo no detiene la radio ni vuelve a
+abrirlo: se puede recuperar desde **Paneles → OBS LAN Interpreter**. Desde ese
+menú o arrastrando el panel también se puede volver a acoplar. **Siempre encima**
+se recuerda y solo afecta al panel flotante, no a la ventana principal.
+
+El enlace y su QR respetan el modo de acceso local. Cuando la radio permite
+escucha sin clave, el enlace se mantiene si no cambian la IP y el puerto. El modo
+**Solo overlays** no quita la clave de la radio. Para agregar una **Fuente de
+navegador** con subtítulos, usa las URLs original o traducida del filtro.

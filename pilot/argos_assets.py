@@ -24,7 +24,7 @@ MANIFEST = "archive.sha256"
 
 
 def verify_archive(archive):
-    if not archive.is_file() or archive.stat().st_size != SIZE:
+    if archive.is_symlink() or not archive.is_file() or archive.stat().st_size != SIZE:
         return False
     with archive.open("rb") as src:
         return hashlib.file_digest(src, "sha256").hexdigest() == SHA256
@@ -42,27 +42,35 @@ def ready(path):
         return False
 
 
-def install(root, cache):
+def install(root, cache, *, progress=lambda *_: None):
     root.mkdir(parents=True, exist_ok=True)
-    cache.mkdir(parents=True, exist_ok=True)
+    if cache.is_symlink():
+        raise ValueError("Refusing a symbolic-link archive cache")
+    cache.mkdir(parents=True, exist_ok=True, mode=0o700)
     dest = root / "argos-es-en-1.9"
     if ready(dest):
         return dest
     archive = cache / ARCHIVE
+    progress("cache")
     if not verify_archive(archive):
         tls = ssl.create_default_context(cafile=certifi.where())
         print(f"Downloading Argos es-en ({SIZE//1_000_000} MB)", flush=True)
         with tempfile.TemporaryDirectory(dir=cache) as tmp:
             pending = Path(tmp) / "download"
-            for url in URLS:
+            for attempt, url in enumerate(URLS, 1):
                 try:
+                    progress(f"download-{attempt}", 0)
                     with pending.open("wb") as out, urlopen(url, timeout=60, context=tls) as response:
-                        count = 0
-                        while block := response.read(1024 * 1024):
+                        count = last = 0
+                        while block := response.read1(256 * 1024):
                             count += len(block)
                             if count > SIZE:
                                 raise ValueError("Invalid Argos download size")
                             out.write(block)
+                            if count - last >= 1024 * 1024 or count == SIZE:
+                                progress(f"download-{attempt}", count)
+                                last = count
+                    progress("checksum")
                     if not verify_archive(pending):
                         raise ValueError("Invalid Argos model checksum")
                     pending.replace(archive)
@@ -71,6 +79,7 @@ def install(root, cache):
                     print(f"Argos mirror {url.split('/')[2]} failed: {exc}", flush=True)
             else:
                 raise RuntimeError("No official Argos mirror supplied the verified model")
+    progress("extracting")
     with tempfile.TemporaryDirectory(dir=root) as tmp:
         staging = Path(tmp) / dest.name
         with ZipFile(archive) as package:

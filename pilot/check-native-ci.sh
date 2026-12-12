@@ -42,6 +42,7 @@ if [[ "${OBS_LAN_CI_NATIVE_ARGOS:-0}" == 1 ]]; then
     "$python" -E -s -B pilot/argos_assets.py "$scratch/argos" --cache "$scratch/argos"
     "$python" -E -s -B -c 'import ctranslate2, sacremoses, subword_nmt'
 fi
+cargo fetch --locked
 cargo test --locked --offline
 cargo build --locked --offline --release --bin pilot
 install -m 755 "${CARGO_TARGET_DIR:-target}/release/pilot" "$scratch/runtime/pilot"

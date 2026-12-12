@@ -1,9 +1,13 @@
 param(
     [string]$ObsRoot = (Join-Path $env:ProgramFiles 'obs-studio'),
-    [string]$PackageVersion = ''
+    [string]$PackageVersion = '',
+    [switch]$NativeFixture,
+    [switch]$NativeThin
 )
 
 $ErrorActionPreference = 'Stop'
+if (($NativeFixture -or $NativeThin) -and $PackageVersion) { throw 'Native test or private thin builds do not use the release packaging path' }
+if ($NativeFixture -and $NativeThin) { throw 'Select one native build mode' }
 $project = Split-Path -Parent $PSScriptRoot
 $lab = Join-Path $project '.obs-lab'
 $spec = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'buildspec.json') -Raw | ConvertFrom-Json
@@ -41,7 +45,34 @@ try {
     $module = 'obs-lan-interpreter.dll'
     $inc = "/I$sdk"
     $local = "/I$PSScriptRoot"
-    & cl.exe /nologo /std:c11 /experimental:c11atomics /MD /O2 /LD $inc $local (Join-Path $PSScriptRoot 'plugin.c') obs-import.lib /link "/OUT:$module"
+    $inputs = @((Join-Path $PSScriptRoot 'plugin.c'))
+    if ($NativeFixture -or $NativeThin) {
+        $inputs += '/DOBS_LAN_BUNDLED_COMPANION=1',(Join-Path $PSScriptRoot 'native_windows.c')
+    }
+    if ($NativeFixture) { $inputs += '/DOBS_LAN_NATIVE_WINDOWS_TEST=1' }
+    $dockLink = @()
+    if ($NativeThin -or $NativeFixture) {
+        $qtArchive = & python -B (Join-Path $project 'scripts/fetch_obs.py') windows-qt6-x64
+        if ($LASTEXITCODE) { throw 'Official OBS Qt SDK fetch failed' }
+        $qtSdk = Join-Path $lab 'qt-sdk-6.11.1'
+        if (!(Test-Path -LiteralPath (Join-Path $qtSdk 'lib/Qt6Widgets.lib'))) {
+            & python -B (Join-Path $project 'scripts/extract_obs_qt.py') $qtArchive $qtSdk
+            if ($LASTEXITCODE) { throw 'Failed preparing pinned Qt headers and imports' }
+        }
+        $qtIncludes = @('include','include/QtCore','include/QtGui','include/QtWidgets') |
+            ForEach-Object { "/I" + (Join-Path $qtSdk $_) }
+        $qtImports = @('Qt6Widgets.lib','Qt6Gui.lib','Qt6Core.lib') |
+            ForEach-Object { Join-Path $qtSdk "lib/$_" }
+        & cl.exe /nologo /utf-8 /std:c++17 /Zc:__cplusplus /permissive- /EHsc /MD /O2 /c @qtIncludes (Join-Path $PSScriptRoot 'panel-windows.cpp') /Fointerpreter-dock.obj
+        if ($LASTEXITCODE) { throw 'OBS Interpreter dock compile failed' }
+        $inputs += '/DOBS_LAN_WINDOWS_DOCK=1','interpreter-dock.obj'
+        $dockLink = $qtImports
+        if ($NativeThin) {
+            & cl.exe /nologo /utf-8 /std:c++17 /Zc:__cplusplus /permissive- /EHsc /MD /O2 @qtIncludes (Join-Path $PSScriptRoot 'smoke-panel-windows.cpp') interpreter-dock.obj @qtImports /link /OUT:smoke-panel-windows.exe
+            if ($LASTEXITCODE) { throw 'Native floating dock test build failed' }
+        }
+    }
+    & cl.exe /nologo /std:c11 /experimental:c11atomics /MD /O2 /LD $inc $local @inputs obs-import.lib @dockLink /link "/OUT:$module"
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $headers = & dumpbin.exe /headers $module
     if ($LASTEXITCODE -ne 0 -or !($headers -match '8664 machine \(x64\)')) { throw 'Plugin is not x64' }
@@ -56,10 +87,38 @@ try {
         }
     }
 
+    if (!$NativeThin) {
     & cl.exe /nologo /std:c11 /MD /O2 $inc $local (Join-Path $PSScriptRoot 'smoke.c') obs-import.lib /link /OUT:smoke-capture.exe
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    if ($NativeFixture) { $env:OBS_LAN_NATIVE_CAPTURE_ONLY = '1' }
     & .\smoke-capture.exe "./$module" '.'
+    $captureExit = $LASTEXITCODE
+    if ($NativeFixture) { Remove-Item Env:OBS_LAN_NATIVE_CAPTURE_ONLY }
+    if ($captureExit -ne 0) { exit $captureExit }
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    if ($NativeFixture) {
+        & cl.exe /nologo /std:c11 /MD /O2 /DOBS_LAN_FIXTURE_STAGED_FEED=1 $inc $local (Join-Path $project 'pilot\feed-obs.c') obs-import.lib /link /OUT:feed-native.exe
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
+    }
+    if ($NativeFixture -or $NativeThin) {
+        $ownerFlags = @()
+        if ($NativeFixture) { $ownerFlags += '/DOBS_LAN_NATIVE_WINDOWS_TEST=1' }
+        & cl.exe /nologo /std:c11 /MT /O2 @ownerFlags (Join-Path $project 'pilot\ci_bootstrap\windows-owner.c') /link /OUT:windows-owner.exe
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
+
+    if ($NativeThin) {
+        & cl.exe /nologo /std:c11 /MD /O2 $inc $local (Join-Path $PSScriptRoot 'smoke-load-windows.c') obs-import.lib /link /OUT:smoke-load-windows.exe
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $compiler = (Get-Item -LiteralPath (Get-Command cl.exe).Source).VersionInfo.FileVersion
+        $hostObs = Get-Item -LiteralPath (Join-Path $bin 'obs.dll')
+        $record = [ordered]@{cl=$compiler; host_libobs_version=$hostObs.VersionInfo.FileVersion; mode='private-no-fixture';
+            sdk=$version; qt_sdk='6.11.1; dynamic imports from OBS installation'; flags=@('/std:c11','/experimental:c11atomics','/MD','/O2','/LD','OBS_LAN_BUNDLED_COMPANION=1','OBS_LAN_WINDOWS_DOCK=1');
+            host_libobs_sha256=(Get-FileHash -LiteralPath $hostObs.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}
+        $record | ConvertTo-Json -Compress | Set-Content -LiteralPath 'thin-build.json' -Encoding ASCII
+    }
 
     if ($PackageVersion) {
         if ($PackageVersion -notmatch '^[0-9][A-Za-z0-9._-]{0,128}$') { throw 'Invalid package filename version' }
