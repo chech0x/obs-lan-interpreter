@@ -7,6 +7,7 @@ import os
 import re
 from pathlib import Path
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -73,6 +74,23 @@ def validate_and_acknowledge(packet, engine, acknowledgement):
         assert len(output.readframes(count)) == count * 2
     acknowledgement.touch()
     return len(audio)
+
+
+def require_feeder_shutdown(owner, fixture_log, mode):
+    status = owner.wait(timeout=30)
+    report = fixture_log.read_text(errors="replace")
+    steps = [line for line in report.splitlines() if line.startswith("OBS fixture: ")]
+    detail = f"{mode}: feeder pid={owner.pid} exit={status}"
+    if status < 0:
+        try:
+            detail += f" ({signal.Signals(-status).name})"
+        except ValueError:
+            pass
+    if status:
+        raise AssertionError(f"{detail}; last stage: {steps[-1] if steps else 'not recorded'}")
+    if "OBS fixture: obs_shutdown returned" not in steps:
+        raise AssertionError(f"{detail}; obs_shutdown did not return")
+    return report
 
 
 def exercise(exe, pkg_plugin, scratch, voice, weights, *, mode="bundled", argos=False):
@@ -272,8 +290,7 @@ def exercise(exe, pkg_plugin, scratch, voice, weights, *, mode="bundled", argos=
                         assert json.loads(receipt.read_text()) == list(fingerprint), "Warm reinstalled Argos"
                     (controls/"select-argos").touch()  # Actual filter sets its settings.
                 check_packet(2, engine="argos" if argos else "whisper")
-                assert owner.wait(timeout=30) == 0
-                report = fixture_log.read_text(errors="replace")
+                report = require_feeder_shutdown(owner, fixture_log, mode)
                 assert "0 mismatched block(s)" in report and "OBS original verified:" in report
                 if argos:
                     assert "OBS settings selected Argos ES to EN" in report

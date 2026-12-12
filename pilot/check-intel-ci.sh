@@ -35,7 +35,7 @@ PY
 "$driver" -E -s -B pilot/test_verify_native_pkg.py
 "$driver" -E -s -B pilot/test_thin_handoff.py
 "$driver" -E -s -B pilot/test_intel_wheel_receipt.py
-"$driver" -E -s -B pilot/ci_extracted/test_packet_ack.py
+"$driver" -E -s -B -m unittest discover -s pilot/ci_extracted -p 'test_*.py'
 # The integration introduces pinned serde dependencies. Populate only the lock
 # before offline compilation and source vendoring; never resolve new versions.
 cargo fetch --locked

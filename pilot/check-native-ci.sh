@@ -94,7 +94,7 @@ PY
 # Mutually exclusive jobs: thin bootstrap vs. the existing bundled fallback.
 if [[ "${OBS_LAN_CI_NATIVE_THIN_ONLY:-0}" == 1 ]]; then
     sh pilot/ci_bootstrap/test_bootstrap.sh
-    "$python" -E -s -B pilot/ci_extracted/test_packet_ack.py
+    "$python" -E -s -B -m unittest discover -s pilot/ci_extracted -p 'test_*.py'
     "$python" -E -s -B pilot/test_thin_handoff.py
     "$python" -E -s -B pilot/ci_bootstrap/test_owner.py
     OBS_LAN_CI_NATIVE_THIN_PKG=1 OBS_LAN_CI_NATIVE_PILOT_BINARY="$runtime/pilot" \

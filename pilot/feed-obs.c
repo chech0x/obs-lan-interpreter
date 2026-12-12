@@ -25,6 +25,10 @@ static bool fixture_marker(const char *directory, const char *name) {
     return true;
 }
 
+#ifdef __APPLE__
+static void shutdown_barrier(void *unused) { (void)unused; }
+#endif
+
 static bool phase_ready(const char *directory, unsigned phase, obs_source_t *filter) {
     char marker[4096];
     int length = snprintf(marker, sizeof(marker), "%s/feed-%u", directory, phase);
@@ -188,7 +192,20 @@ int main(int argc,char **argv){
 #endif
     fclose(in);
     obs_source_remove_audio_capture_callback(src,verify,NULL);
-    obs_source_filter_remove(src,filter);obs_source_release(filter);obs_source_release(src);obs_shutdown();
+    obs_source_filter_remove(src,filter);obs_source_release(filter);obs_source_release(src);
+#if defined(__APPLE__) && defined(OBS_LAN_FIXTURE_STAGED_FEED)
+    /* libOBS's own destroy barrier returns early when no video thread was started.
+     * The audio-only feeder must drain active audio and queued destructions
+     * before obs_shutdown frees registered types and unloads the module. */
+    fputs("OBS fixture: draining audio and source destruction\n", stderr);
+    obs_queue_task(OBS_TASK_AUDIO, shutdown_barrier, NULL, true);
+    obs_queue_task(OBS_TASK_DESTROY, shutdown_barrier, NULL, true);
+    fputs("OBS fixture: calling obs_shutdown\n", stderr);
+#endif
+    obs_shutdown();
+#if defined(__APPLE__) && defined(OBS_LAN_FIXTURE_STAGED_FEED)
+    fputs("OBS fixture: obs_shutdown returned\n", stderr);
+#endif
     printf("OBS original verified: %llu frame(s), %u mismatched block(s)\n",(unsigned long long)nframes,differences);
     return !acknowledged ? 22 : nframes && !differences ? 0 : 10;
 }
