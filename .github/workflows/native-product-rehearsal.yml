@@ -1,0 +1,94 @@
+name: Full native product rehearsal
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/native-product-rehearsal.yml'
+      - 'Cargo.*'
+      - 'LICENSE'
+      - 'RUST-STDLIB-COPYRIGHT.html'
+      - 'obs/**'
+      - 'pilot/**'
+      - 'scripts/**'
+      - 'src/**'
+      - 'tests/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-product-rehearsal-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    if: github.ref_type == 'branch' || github.event_name == 'pull_request'
+    name: ${{ matrix.platform }} full package
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-x64
+            runner: windows-2022
+          - platform: macos-arm64
+            runner: macos-26
+          - platform: macos-x86_64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    env:
+      RUSTUP_TOOLCHAIN: '1.100.1'
+      OBS_LAN_CI_NATIVE_SMOKE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Select pinned Rust with corresponding source
+        shell: bash
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rust-src
+      - name: Authenticate and extract the matching OBS Windows host
+        if: matrix.platform == 'windows-x64'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:PROCESSOR_ARCHITECTURE -cne 'AMD64') { throw 'Expected hosted Windows x64' }
+          $zip = python -B scripts/fetch_obs.py windows-x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $hostDir = Join-Path $env:RUNNER_TEMP 'obs-x64-host'
+          Expand-Archive -LiteralPath $zip -DestinationPath $hostDir
+          $dll = @(Get-ChildItem -LiteralPath $hostDir -Filter obs.dll -File -Recurse |
+            Where-Object { $_.Directory.Name -eq '64bit' -and $_.Directory.Parent.Name -eq 'bin' })
+          if ($dll.Count -ne 1) { throw 'Expected exactly one bin/64bit/obs.dll in the pinned host' }
+          "OBS_HOST_DIR=$($dll[0].Directory.Parent.Parent.FullName)" >> $env:GITHUB_ENV
+      - name: Exercise native Windows product ZIP, cold and offline-warm
+        if: matrix.platform == 'windows-x64'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo fetch --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --offline
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --locked --offline --release --bin pilot
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B pilot/test_model_state_sharing.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./obs/rehearse-windows.ps1 -ObsRoot $env:OBS_HOST_DIR -Work (Join-Path $env:RUNNER_TEMP 'product') -FullProduct
+      - name: Exercise extracted Apple Silicon thin PKG, cold and offline-warm
+        if: matrix.platform == 'macos-arm64'
+        shell: bash
+        env:
+          OBS_LAN_CI_NATIVE_THIN_ONLY: '1'
+          OBS_LAN_CI_NATIVE_THIN_ARGOS: '1'
+          OBS_LAN_CI_THIN_SOURCE_RECEIPT: '1'
+        run: bash pilot/check-native-ci.sh
+      - name: Exercise extracted Intel thin PKG, cold and offline-warm
+        if: matrix.platform == 'macos-x86_64'
+        shell: bash
+        run: bash pilot/check-intel-ci.sh
+      # No package, receipt, credentials or runner cache is uploaded.

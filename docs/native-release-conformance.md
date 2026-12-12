@@ -69,3 +69,19 @@ The native regression holds the destination open to reproduce that failure
 before the fix. An unnecessarily deep lab path also failed relocation in ONNX,
 so the procedure uses a deliberately short local test path; no system policy
 or permanent path setting was changed.
+
+## Hosted native rehearsal before any release change
+
+Run **Full native product rehearsal** from the PR targeting `main` (code/build
+paths) or dispatch it on a branch once GitHub knows the workflow. It is separate
+from the legacy release job: no tags, upload, cache export, signing credentials or
+release permission. It builds the actual normal Windows ZIP and uses the exact
+extracted ARM64 and Intel thin PKG recipes on native hosted runners. An official
+pinned dependency or network failure fails its lane; it is never a substitute
+for a passed end-to-end check or a real-user desktop/macOS Gatekeeper test.
+
+Windows uses a browser-independent, key-locked synthetic audio feed against the
+extracted package. macOS exercises both engines and the extracted dock fixture.
+Runner logs and results are the only outputs; the PKG, ZIP, sources and model
+test caches stay in disposable scratch. The workflow does not emit the public
+release gate receipts or enable the approval variable.

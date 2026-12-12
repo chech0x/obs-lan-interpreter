@@ -1,10 +1,14 @@
-param([Parameter(Mandatory=$true)][string]$ObsRoot, [Parameter(Mandatory=$true)][string]$Work)
+param(
+    [Parameter(Mandatory=$true)][string]$ObsRoot,
+    [Parameter(Mandatory=$true)][string]$Work,
+    [switch]$FullProduct
+)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 if (Test-Path -LiteralPath $Work) { throw 'Rehearsal requires a fresh isolated output directory' }
 New-Item -ItemType Directory -Path $Work -ErrorAction Stop | Out-Null
 $env:OBS_LAN_NATIVE_CAPTURE_ONLY = '1'
-& (Join-Path $PSScriptRoot 'test-windows.ps1') -ObsRoot $ObsRoot -NativeThin
+& (Join-Path $PSScriptRoot 'test-windows.ps1') -ObsRoot $ObsRoot -NativeThin -BuildStagedFeeder:$FullProduct
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $bin = Join-Path $repo '.obs-lab/bin'
 $packages = Join-Path $Work 'packages'
@@ -24,3 +28,11 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & python -B (Join-Path $repo 'pilot/test_captions_transport.py') $pilot
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Write-Output 'Windows production-mode ZIP, matching sources, extracted libOBS load and transport passed; this is not full GUI/runtime acceptance.'
+if ($FullProduct) {
+    # ONNX in the pinned runtime can fail at MAX_PATH. Use a short fresh
+    # directory under the actual OS LocalAppData root (not the repository).
+    $local = [Environment]::GetFolderPath('LocalApplicationData')
+    $isolated = Join-Path $local ('oi' + [Guid]::NewGuid().ToString('N').Substring(0,4))
+    & python -B (Join-Path $repo 'pilot/check_windows_product_zip.py') $zip (Join-Path $bin 'feed-native.exe') $isolated
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
