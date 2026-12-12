@@ -35,12 +35,27 @@ $owner = $null
 function State([string]$State) {
     $temp = $StatusPath + '.' + [Guid]::NewGuid().ToString('N')
     $status = @{state=$State; completed=$done; total=$total; asset=$asset; engine=$engine} | ConvertTo-Json -Compress
-    [IO.File]::WriteAllText($temp, $status, [Text.Encoding]::ASCII)
-    if ([IO.File]::Exists($StatusPath)) {
-        $backup = $temp + '.old'
-        [IO.File]::Replace($temp, $StatusPath, $backup)
+    $backup = $temp + '.old'
+    try {
+        [IO.File]::WriteAllText($temp, $status, [Text.Encoding]::ASCII)
+        # OBS polls this JSON; an open reader can briefly deny replacement on Windows.
+        for ($attempt = 0; $attempt -lt 16; $attempt++) {
+            try {
+                if ([IO.File]::Exists($StatusPath)) {
+                    [IO.File]::Replace($temp, $StatusPath, $backup)
+                } else { [IO.File]::Move($temp, $StatusPath) }
+                return
+            } catch {
+                $cause = $_.Exception.GetBaseException()
+                if ($attempt -eq 15 -or $cause -isnot [IO.IOException] -or
+                    ($cause.HResult -band 0xffff) -notin @(32,33)) { throw }
+                Start-Sleep -Milliseconds 50
+            }
+        }
+    } finally {
+        [IO.File]::Delete($temp)
         [IO.File]::Delete($backup)
-    } else { [IO.File]::Move($temp, $StatusPath) }
+    }
 }
 function Hash-File([string]$Path) {
     $stream = [IO.File]::OpenRead($Path)

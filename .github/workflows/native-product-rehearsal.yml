@@ -90,6 +90,8 @@ jobs:
           "certifi @ $url --hash=sha256:$digest" | Set-Content -LiteralPath $requirements -Encoding ascii
           python -m pip --isolated --disable-pip-version-check install --no-index --no-deps --require-hashes -r $requirements
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File pilot/ci_bootstrap/test-windows-runtime-state.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B pilot/test_model_state_sharing.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./obs/rehearse-windows.ps1 -ObsRoot $env:OBS_HOST_DIR -Work (Join-Path $env:RUNNER_TEMP 'product') -FullProduct
