@@ -11,6 +11,7 @@ jobs:
     timeout-minutes: 45
     env:
       OBS_LAN_CI_NATIVE_SMOKE: '1'
+      OBS_LAN_CI_INTEL_HANDOFF_CERT_B64: "${{ github.event_name == 'push' && github.ref == 'refs/heads/test/interpreter-intel-smoke' && 'LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUVTVENDQXJHZ0F3SUJBZ0lVVHRyUzdrVytkZFJPMmxVVkplR1g0djM0NFF3d0RRWUpLb1pJaHZjTkFRRUwKQlFBd05ERXlNREFHQTFVRUF3d3BUMEpUSUVsdWRHVnljSEpsZEdWeUlFbHVkR1ZzSUhSbGJYQnZjbUZ5ZVNCeQpaV05wY0dsbGJuUXdIaGNOTWpZeE1qRXlNREF4TkRJd1doY05Nall4TWpFME1EQXhOREl3V2pBME1USXdNQVlEClZRUUREQ2xQUWxNZ1NXNTBaWEp3Y21WMFpYSWdTVzUwWld3Z2RHVnRjRzl5WVhKNUlISmxZMmx3YVdWdWREQ0MKQWFJd0RRWUpLb1pJaHZjTkFRRUJCUUFEZ2dHUEFEQ0NBWW9DZ2dHQkFKYkJMVHFxU2g1TWhjUC83dENjbjRLOQpwUThoSXZDT1FSQTFUZVY3YXRrbVNnKzY2c2haT3hHT05VbTlGSi83RC9MTVE4dTZFWHRnVlQ2OW1ORUhMYnlTClR5WSs4OWFFUGJEQ0FuMk1YTTlDcisvUXhnMVd3SjdseG9OTTJlb0dhak9kQmFXY3FwZ2NlQVpxWHRvM25jTEkKVmordFdJM1hkeDJXcmYwRE1CamYxMGI3Vy9tYlE2TmNHNEhmSUIvOUtZUjhraW8weml5OEZRN1NtbHpQQmV3UQplQXd3eThSc3hYL25XYnowY0g5b3ZnV1RTN0FQMVU2TlZGNWxPM1hVNnNROENRTVNRL2FnSlRpL1ZLNXZaeDI1ClArTGp6eTByVElPZ2RMWEpJQUdMLzgxa1RxSkVUb0Y0Z1ZrUWU4WWdVakczaFZVcVhLT2pEVEpmdjFnUGlZV24KU0tDVGZiSzNudHVweGtmblNML3FTOTFpUFRONnFWSGhlekwwZDZoMHlyQWFDWktiMWFTWW5FUnZUSmZTeW0xRgpOSWI2VkxUVWo3VFRwcmhyRlBWWm5ib2k5dWh1OERGOUI4NXFDK2gwc2pkdUpiSzQ0Z1VCNXovMkZsUjdnRUg4Ckxxb2pQeUtJSHNMY1ZBS0YxNXFDQXk5dXlhbFdxSDlhUXZlemVnWGFBUUlEQVFBQm8xTXdVVEFkQmdOVkhRNEUKRmdRVXVzc1AwL1BGNlJhQmptODZNREZGZEJ5dm90OHdId1lEVlIwakJCZ3dGb0FVdXNzUDAvUEY2UmFCam04NgpNREZGZEJ5dm90OHdEd1lEVlIwVEFRSC9CQVV3QXdFQi96QU5CZ2txaGtpRzl3MEJBUXNGQUFPQ0FZRUFFTXh3Cndib2JEL3lxek9JaUJ6VWk2MlUrWGVZNVpUa2ZQdmczZVlaQWp1SHhEUm1hNmhpOUxLeXlvZStSaGFSbFVxK0QKa1RCMkI0Q2VZYUhuSkhPMkR3Z0V2TDZnS3FsaHNGV0ZHTkl0SHNxSWI5dm9vUXZhYWhJRFpadXZ5VHczaHlYdAphRzdaYSs0WWp3V2ZaM3lIdXM4MW5kejduSU5ZWnF2aTB0YU9sNmRVSi8zS3FETjBqM3ZCVStYN2d5RW5LUnEvCkxHTVZPK01ZdzYxQXVPVXdseUFUZndNV2E2U1VodXgwc3RWeW1jdWNYWXNWL0pNa1JwVHdHSTBMK2h0UUJrbTAKU1BXVFc5cFUxeDJLajgrZGxFeUtHdEs4NlM0ZTBVUGpMMjJiWGpnMzRFWUw3YXp4QlR4Yk1jenA2TDNmaDVyawpVbWJqdW9JUjB4UGpLWk1jd0lLcEIyOG9ab3hUb0dtZ0RxSmZJdUVZbnovemJaTjhIWEEzYko5MUtKd1JpeE5kClBwbmVUZm05QlNqZUhXU0ZacnNMOU9xcFJqbjQwQlUvaFZVcjRLUjgvUDJFMytteEo0UkpEZlM0UkR4NUUrV1cKdlgyK0FqZllMM2tEckN4L0JWVU1sZ2dyc0VoSTVmM2pmYTg3OVpZN0l6ZGExWVBod1YzUUd5eXYvZWk0Ci0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS0K' || '' }}"
       RUSTUP_TOOLCHAIN: '1.100.1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -26,4 +27,12 @@ jobs:
       - name: Native Intel source wheel, scratch PKG, cold and offline warm speech
         shell: bash
         run: bash pilot/check-intel-ci.sh
-      # Nothing is installed into the system or uploaded from this fixture.
+      - name: Transfer only the encrypted Intel handoff
+        if: github.event_name == 'push' && github.ref == 'refs/heads/test/interpreter-intel-smoke'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: obs-interpreter-intel-test-encrypted
+          path: ${{ runner.temp }}/obs-interpreter-intel-test.cms
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0

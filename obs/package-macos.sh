@@ -312,6 +312,10 @@ if [[ "$native_pkg_smoke" == 1 ]]; then
     if [[ "$thin_receipt" == 1 ]]; then
         "$driver" -E -s -B pilot/thin_handoff.py verify "$work" "$extracted_resources" --pkg "$out" --arch "$arch"
     fi
+    if [[ -n "${OBS_LAN_CI_INTEL_HANDOFF_CERT_B64:-}" ]]; then
+        [[ "$arch" == x86_64 && "$thin_pkg" == 1 && "$thin_receipt" == 1 ]]
+        bash pilot/seal-intel-test-handoff.sh "$work"
+    fi
     echo "Private $arch PKG expanded, home-relative plugin loaded, and relocated runtime passed."
     exit 0  # No release output, signing, notarizing, checksum publishing, or installation.
 fi
