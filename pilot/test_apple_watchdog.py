@@ -35,6 +35,7 @@ class Tests(unittest.TestCase):
             self.assertEqual(command[1], "192.168.0.10:8765")
             self.assertEqual(env["OBS_LAN_PILOT_KEY"], "a"*32)
             self.assertFalse((work / "ready").exists())
+            self.assertFalse((work / "model.json").exists(), "new worker inherited the old ready model")
             radio = Radio(len(radios) + 1)
             health[radio.generation] = env["OBS_LAN_PILOT_HEALTH"]
             radios.append(radio)
@@ -73,6 +74,7 @@ class Tests(unittest.TestCase):
         def stalled(work, generation, n):
             if generation == 1 and n == 4:
                 (work / "ready").write_text("stale")
+                (work / "model.json").write_text('{"state":"ready","model":"base","active":"base"}')
             if generation > 1:
                 self.assertEqual((work/"qr.png").read_bytes(), b"same QR bytes")
                 link = work / "listen-url"

@@ -141,6 +141,9 @@ def run(feeder, module, data, work, state_root, ip, pcm, *, offline):
                 raise RuntimeError(f"Native radio failed: {status}")
             if status != "ready":
                 return None
+            beat = int((session/"ready").read_text(encoding="ascii"))
+            if not 0 <= int(time.time()) - beat <= 3:
+                return None
             url = (session/"listen-url").read_text().strip()
             if not re.fullmatch(re.escape(f"http://{ip}:{PORT}/?key=")+r"[0-9a-f]{32}",url):
                 raise RuntimeError("Unexpected listening capability")

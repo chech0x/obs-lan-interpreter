@@ -125,6 +125,17 @@ def run(directory, host, ip, key, argos, pilot, python, worker, models, voice,
             stop(radio)
             radio = None
         ready.unlink(missing_ok=True)
+        # /model and the filter share this file, not a process lifetime.
+        # Clear the old generation's state once its last writer has stopped.
+        stale_model = directory / "model.json"
+        for attempt in range(6):
+            try:
+                stale_model.unlink(missing_ok=True)
+                break
+            except PermissionError as error:
+                if getattr(error, "winerror", None) not in (5, 32, 33) or attempt == 5:
+                    raise
+                delay(.025)
 
     try:
         if owner_gone():
