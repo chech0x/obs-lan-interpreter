@@ -76,6 +76,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo build --locked --offline --release --bin pilot
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B pilot/test_notice_checkout.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # The host-side regression imports the model downloader, not the packaged Python.
           $record = @(Get-Content -LiteralPath pilot/ci_bootstrap/windows-x64-wav-runtime.lock |
             Where-Object { $_ -cmatch '^[0-9a-f]{64} certifi-[0-9.]+-py3-none-any\.whl ' })
