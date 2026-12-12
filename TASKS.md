@@ -40,3 +40,9 @@ Corte: 11 de diciembre de 2026, 21:07 Chile. Requisitos y criterios: [SPEC.md](S
 | Acceso y overlays F04/F05 | Probados en HTTP/SSE loopback con audio sintético: alcance por modo, separación del texto, limpieza, cambio/revocación de acceso y reproducción no regresionada. Chromium headless verificó el alfa y la reconexión. Quedan el compositor real de OBS y el segundo dispositivo; pasos en [Subtítulos](docs/captions.md). |
 
 Al cerrar: anotar commit o ejecución, qué fue frío/caliente, cuál era el host real y qué se validó manualmente. No confundir «implementado», «pasó en laboratorio», «entregado» y «confirmado en uso».
+
+## Evidencia CI previa a publicar
+
+- [x] Ensayo nativo de producto completo en Windows x64, macOS Apple Silicon y macOS Intel: [run 48909432774](https://github.com/chech0x/obs-lan-interpreter/actions/runs/48909432774). Ambos motores desde los paquetes extraídos en frío y con caché; cero archivos publicados. [Detalle](docs/native-release-conformance.md#hosted-evidence-green-on-all-three-architectures).
+- [ ] Validar el dock del ZIP final de Windows y recuperar en caliente el proceso de radio con el mismo QR desde ese mismo ZIP (sin usar el OBS habitual).
+- [ ] Conectar la evidencia y el par instalador/fuentes al tag de release en un entorno protegido. Un ensayo aprobado no autoriza por sí solo la publicación.

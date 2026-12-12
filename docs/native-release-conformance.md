@@ -85,3 +85,33 @@ extracted package. macOS exercises both engines and the extracted dock fixture.
 Runner logs and results are the only outputs; the PKG, ZIP, sources and model
 test caches stay in disposable scratch. The workflow does not emit the public
 release gate receipts or enable the approval variable.
+
+## Hosted evidence: green on all three architectures
+
+[Read-only rehearsal 48909432774](https://github.com/chech0x/obs-lan-interpreter/actions/runs/48909432774)
+completed successfully on the stable PR around `4f9e9ad`, with **zero**
+uploaded artifacts. It did not create a tag, release or working installer
+handoff. Package/source matching was verified on the native runners.
+
+| Hosted job | Cold Whisper / Argos WAV | Warm Whisper / Argos WAV |
+| --- | ---: | ---: |
+| [Windows x64](https://github.com/chech0x/obs-lan-interpreter/actions/runs/48909432774/job/150420830319) | 129,580 / 116,268 bytes | 133,164 / 118,828 bytes |
+| [macOS ARM64](https://github.com/chech0x/obs-lan-interpreter/actions/runs/48909432774/job/150420830300) | 127,020 / 133,676 bytes | 131,116 / 112,172 bytes |
+| [macOS Intel](https://github.com/chech0x/obs-lan-interpreter/actions/runs/48909432774/job/150420829895) | 132,140 / 117,804 bytes | 130,092 / 118,828 bytes |
+
+Both Mac jobs exercised the exact extracted thin bundle's dock registration,
+one-time auto-float and removal through real Qt/libOBS and a frontend ABI
+fixture; recovered the companion with the same keyed/keyless QR; kept
+original PCM; and closed the owned processes. Windows exercised the exact
+normal ZIP at SHA-256
+`6a9c74fffb45c234889dfe8debc2d13aae297f4c8cd840faccfeea3765f9d59a`:
+original PCM, stable QR while switching engines, preserved warm cache
+with upstream proxies disabled, and released both owned ports. This hosted
+run did not force Windows watchdog recovery or exercise the exact extracted
+Windows dock. It is not an OBS desktop, physical microphone or phone test.
+
+This proves the baseline native product recipes on the three hosted runners.
+It excludes experimental CUDA and Silero. The protected release process still
+needs both missing exact Windows scenarios, per-platform native evidence
+bound to tag and package/source bytes, signing/redistribution decisions, and
+operator approval before publishing a single complete release.
