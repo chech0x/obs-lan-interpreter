@@ -51,4 +51,4 @@ OBS_LAN_CI_NATIVE_PKG_SMOKE=1 OBS_LAN_CI_NATIVE_PKG_E2E=1 \
 OBS_LAN_CI_THIN_SOURCE_RECEIPT=1 OBS_LAN_CI_INTEL_BUILD_DIR="$scratch/builder" \
 OBS_LAN_CI_NATIVE_THIN_ARGOS=1 OBS_LAN_CI_NATIVE_VOICE_CACHE="$scratch/voice-argument" \
 OBS_LAN_CI_NATIVE_BASE_WEIGHT="$scratch/whisper-argument/ggml-base.bin" \
-    bash obs/package-macos.sh x86_64 0.0.1
+    bash obs/package-macos.sh x86_64 "${OBS_LAN_NATIVE_ASSET_VERSION:-0.0.1}"

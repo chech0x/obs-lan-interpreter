@@ -109,10 +109,14 @@ def build(work, resources, libobs_source, simde_source, *, arch="arm64", intel_b
         raise ValueError("exact SDK sources extracted by package-macos.sh are required")
     source = work / source_name(arch)
     assets = json.loads((ROOT / "obs/buildspec.json").read_text(encoding="utf-8"))
+    import sys
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from stage_native_pair import release_tag
+    tag = release_tag()
     receipt = {
         "project_commit": commit,
         "project_license": "GPL-3.0-or-later",
-        "scope": f"Private macOS {arch} thin test; does not authorize distribution",
+        "scope": f"Native release candidate {tag}" if tag else f"Private macOS {arch} thin test",
         "arch": arch,
         "cargo_lock_sha256": sha256(ROOT / "Cargo.lock"),
         "cargo_dependencies": "Exact Cargo.lock registry sources and upstream licenses included under project/vendor",

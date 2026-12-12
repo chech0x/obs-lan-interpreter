@@ -1,6 +1,6 @@
 # TASKS: Implementación y validación pendiente
 
-Corte: 11 de diciembre de 2026, 21:07 Chile. Requisitos y criterios: [SPEC.md](SPEC.md).
+Corte: 12 de diciembre de 2026, 00:46 Chile. Requisitos y criterios: [SPEC.md](SPEC.md).
 
 ## Prioridad actual
 
@@ -27,7 +27,7 @@ Corte: 11 de diciembre de 2026, 21:07 Chile. Requisitos y criterios: [SPEC.md](S
 - [ ] **F07, Windows/NVIDIA primero:** confirmar receta y dependencias del binario CUDA; probar capacidad real y regreso a CPU, incluida la máquina con GPU física y rueda CPU.
 - [ ] **F07, aceptación:** comparar p50/p95, RAM/VRAM y calidad contra CPU; probar cambio, carga concurrente de OBS y recuperación con el mismo QR/URL y audio original intacto. Repetir en Apple Silicon y, si es viable, Intel antes de anunciarlos.
 - [ ] **F06:** medir con muestras independientes antes de cambiar los valores por defecto. El [benchmark sintético](pilot/SPEECH-HEURISTICS.md) confirmó 4/6 falsos positivos sin habla y detectó «Muchas gracias» en voz baja; «Gracias» aislado sigue pendiente.
-- [ ] **Entrega:** repetir con celular real (Safari/Chrome), firewall/red LAN de la instalación y latencia/consumo durante un ensayo largo. Preparar PR integrado con una matriz explícita de plataformas y versión de OBS; no publicar hasta aprobarla.
+- [ ] **Entrega:** repetir con celular real (Safari/Chrome), firewall/red LAN de la instalación y latencia/consumo durante un ensayo largo. Preparar PR integrado con una matriz explícita de plataformas y versión de OBS; pruebas físicas opcionales para v0.0.1 según indicación del responsable.
 
 ## Cerrado o demostrado en el alcance indicado
 
@@ -45,5 +45,5 @@ Al cerrar: anotar commit o ejecución, qué fue frío/caliente, cuál era el hos
 
 - [x] Ensayo nativo de producto completo en Windows x64, macOS Apple Silicon y macOS Intel: [run 48909432774](https://github.com/chech0x/obs-lan-interpreter/actions/runs/48909432774). Ambos motores desde los paquetes extraídos en frío y con caché; cero archivos publicados. [Detalle](docs/native-release-conformance.md#hosted-evidence-green-on-all-three-architectures).
 - [x] Validar en el laboratorio el dock del ZIP nativo de Windows y recuperar su radio con el mismo QR desde ese mismo ZIP.
-- [ ] Repetir esas pruebas del dock y recuperación en el runner Windows del ensayo hospedado.
-- [ ] Conectar la evidencia y el par instalador/fuentes al tag de release en un entorno protegido. Un ensayo aprobado no autoriza por sí solo la publicación.
+- [x] Repetir las pruebas del dock y recuperación en el runner Windows; pasaron las tres plataformas en [run 48925795903](https://github.com/chech0x/obs-lan-interpreter/actions/runs/48925795903).
+- [ ] Conectar la evidencia y el par instalador/fuentes al tag de release en un entorno protegido. El responsable autorizó publicar v0.0.1 sin hacer obligatorias las pruebas manuales; el tag mantiene obligatoria la validación automática nativa.

@@ -4,13 +4,17 @@
 
 El filtro copia una fuente de audio de OBS, transcribe y traduce al inglés en el equipo, y usa Piper para que el público escuche la traducción desde su celular. El audio original de OBS no cambia. Los subtítulos visuales se añaden como Fuentes de navegador.
 
-| Sistema | Alcance actual |
-|---|---|
-| Windows x64 | Paquete privado: arranque desde el filtro, Whisper/Piper, Argos opcional, panel flotante, dos overlays y filtro de habla. Probado con audio sintético; consultar pendientes de la nueva versión en OBS real. |
-| Mac Apple Silicon | PKG privado entregado: panel flotante, radio con Argos y overlays verificados en runner ARM64. Falta probar con micrófono y celular. |
-| Mac Intel | Panel flotante, radio con Argos y overlays verificados en el PKG de prueba x86_64. Entrega privada completa; falta prueba física. |
+[![Pruebas nativas](https://github.com/chech0x/obs-lan-interpreter/actions/workflows/native-product-rehearsal.yml/badge.svg)](https://github.com/chech0x/obs-lan-interpreter/actions/workflows/native-product-rehearsal.yml)
 
-Son paquetes de prueba. [TASKS.md](TASKS.md) separa lo probado, lo entregado y la aceptación manual.
+Descarga el instalador de tu sistema desde [GitHub Releases](https://github.com/chech0x/obs-lan-interpreter/releases) y comprueba su SHA-256 con el archivo de la misma versión. Probado automáticamente con OBS Studio 33.1.0-beta1.
+
+| Sistema | Descarga |
+|---|---|
+| Windows x64 | ZIP terminado en `windows-x64.zip`. |
+| Mac Apple Silicon (M1, M2 y posteriores) | PKG terminado en `macos-arm64.pkg`. |
+| Mac Intel | PKG terminado en `macos-x86_64.pkg`. |
+
+El intérprete funciona localmente después de preparar las dependencias. Consulta [TASKS.md](TASKS.md) para distinguir lo probado en CI de lo pendiente en equipos físicos.
 
 ## Windows: primera puesta en marcha
 
@@ -23,7 +27,7 @@ Radio y overlays sin clave son el valor inicial para una LAN de confianza. Para 
 
 ## macOS y desarrollo
 
-El PKG de prueba para Apple Silicon se instala con OBS cerrado. El filtro obtiene y comprueba las dependencias en el primer uso sin exigir Python por separado. No está notarizado. No uses ese paquete en un Mac Intel ni desactives protecciones del sistema.
+Cierra OBS, abre el PKG de tu arquitectura e instala para el usuario actual. El filtro descarga y verifica las dependencias en el primer uso sin exigir que instales Python por separado. Los PKG no están notarizados; comprueba el SHA-256 y, si macOS presenta una advertencia, usa su [revisión individual](https://support.apple.com/102445) solo si confías en la procedencia. No desactives Gatekeeper.
 
 - [Especificación técnica](SPEC.md) y [tareas pendientes](TASKS.md).
 - [Compilación y política de releases](docs/releases.md).

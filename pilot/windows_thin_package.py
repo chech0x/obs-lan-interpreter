@@ -102,8 +102,14 @@ def draft(work, module, pilot, owner, build_record=None):
         if native_receipt["mode"] != "private-no-fixture" or not native_receipt["cl"]:
             raise ValueError("Normal package requires a native no-fixture build receipt")
     variant = "private" if native_receipt else "test"
+    import sys
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from stage_native_pair import release_tag
+    tag = release_tag()
+    if tag and not native_receipt:
+        raise ValueError("Native release cannot include a fixture")
     receipt = {
-        "scope": "Private Windows x64 thin " + variant + " only; never public release",
+        "scope": f"Native release candidate {tag}" if tag else "Private Windows x64 thin checkout",
         "native_build": native_receipt,
         "project_commit": commit, "project_license": "GPL-3.0-or-later",
         "rustc": rust, "cargo_lock_sha256": sha256(ROOT / "Cargo.lock"),

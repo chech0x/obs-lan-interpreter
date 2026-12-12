@@ -8,19 +8,34 @@ WORKFLOW = ROOT / ".github/workflows/native-product-rehearsal.yml"
 
 
 class HostedRehearsal(unittest.TestCase):
-    def test_only_pr_and_manual_non_tag_without_write_or_upload(self):
+    def test_only_tag_push_can_stage_upload_or_publish(self):
         text = WORKFLOW.read_text(encoding="utf8")
         triggers = text.split("on:\n",1)[1].split("\npermissions:",1)[0]
-        self.assertEqual(
-            re.findall(r"(?m)^  ([a-z_]+):",triggers), ["pull_request","workflow_dispatch"])
-        self.assertIn("permissions:\n  contents: read\n",text)
-        self.assertIn("if: github.ref_type == 'branch' || github.event_name == 'pull_request'",text)
-        self.assertNotRegex(text,r"(?im)secrets\.|upload-artifact|\bcontents:\s*write|gh\s+release|pull_request_target|actions/cache|vars\.|environment:")
-        self.assertIn("persist-credentials: false",text)
-        actions=re.findall(r"(?m)^\s+- uses:\s+([^\s]+)",text)
-        self.assertEqual(len(actions),2)
-        for action in actions:
-            self.assertRegex(action,r"^actions/(checkout|setup-python)@[0-9a-f]{40}$")
+        self.assertEqual(re.findall(r"(?m)^  ([a-z_]+):",triggers),
+                         ["push","pull_request","workflow_dispatch"])
+        self.assertIn("push:\n    tags: ['v*']", triggers)
+        self.assertIn("permissions:\n  contents: read\n", text)
+        self.assertIn("git merge-base --is-ancestor", text)
+        self.assertIn("github.event_name == 'push' && github.ref_type == 'tag'", text)
+        steps, publish = text.split("\n  publish:\n",1)
+        self.assertEqual(text.count("contents: write"), 1)
+        self.assertNotIn("contents: write", steps)
+        self.assertRegex(steps, r"upload-artifact@[0-9a-f]{40}[^\n]*\n\s+if: needs.metadata.outputs.tag != ''")
+        self.assertIn("needs: [metadata, native]", publish)
+        self.assertIn("github.event_name == 'push' && github.ref_type == 'tag'", publish)
+        self.assertIn("run: bash scripts/publish_native_release.sh", publish)
+        self.assertIn("github.run_attempt", publish)
+        self.assertNotRegex(text, r"(?im)secrets\.|pull_request_target|actions/cache|vars\.")
+        for action in re.findall(r"(?m)^\s+- uses:\s+([^\s]+)", text):
+            self.assertRegex(action,r"^actions/(checkout|setup-python|upload-artifact|download-artifact)@[0-9a-f]{40}$")
+
+    def test_legacy_has_no_publication_and_new_publisher_verifies_remote_payloads(self):
+        legacy = (ROOT / ".github/workflows/releases.yml").read_text(encoding="utf8")
+        self.assertNotRegex(legacy, r"(?im)^\s+tags:|gh release|contents: write|upload-artifact")
+        publish = (ROOT / "scripts/publish_native_release.sh").read_text(encoding="utf8")
+        self.assertLess(publish.index("scripts/native_candidate.py"),publish.index("gh release create"))
+        self.assertLess(publish.index("gh release create"),publish.index("diff -u expected-assets.txt remote-assets.txt"))
+        self.assertLess(publish.index("diff -u expected-assets.txt remote-assets.txt"),publish.index("gh release edit"))
 
     def test_matrix_calls_each_exact_package_recipe(self):
         text = WORKFLOW.read_text(encoding="utf8")

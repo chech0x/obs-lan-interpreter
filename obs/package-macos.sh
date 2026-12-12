@@ -312,8 +312,14 @@ if [[ "$native_pkg_smoke" == 1 ]]; then
     if [[ "$thin_receipt" == 1 ]]; then
         "$driver" -E -s -B pilot/thin_handoff.py verify "$work" "$extracted_resources" --pkg "$out" --arch "$arch"
     fi
-    echo "Private $arch PKG expanded, home-relative plugin loaded, and relocated runtime passed."
-    exit 0  # No release output, signing, notarizing, checksum publishing, or installation.
+    echo "Native $arch PKG expanded, home-relative plugin loaded, and relocated runtime passed."
+    if [[ -n "${OBS_LAN_NATIVE_RELEASE_TAG:-}" ]]; then
+        [[ "$thin_pkg" == 1 && "$thin_receipt" == 1 && "${OBS_LAN_CI_NATIVE_THIN_ARGOS:-0}" == 1 ]]
+        "$driver" -E -s -B scripts/stage_native_pair.py "$out" \
+            "$work/obs-lan-interpreter-$arch-test-source.tar.gz" \
+            "${RUNNER_TEMP:?}/native-release" "macos-$arch"
+    fi
+    exit 0
 fi
 payload_bin="$(find "$work/expanded" -type f -path '*/obs-lan-interpreter.plugin/Contents/MacOS/obs-lan-interpreter' -print)"
 [[ -n "$payload_bin" && "$(lipo -archs "$payload_bin")" == "$arch" ]]

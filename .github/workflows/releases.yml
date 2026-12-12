@@ -1,9 +1,8 @@
-name: OBS Plugin CI and Releases
+name: Legacy capture build checks
 
 on:
   push:
     branches: [main, 'ci/**', '!ci/macos-live-pilot']
-    tags: ['v*']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -112,99 +111,6 @@ jobs:
           & .\obs\test-windows.ps1 -ObsRoot $root -PackageVersion $env:PACKAGE_VERSION
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Compile, test and package macOS (ad hoc)
-        if: runner.os == 'macOS' && (github.event_name != 'push' || github.ref_type != 'tag' || vars.MACOS_OFFICIAL_SIGNING != 'true')
+        if: runner.os == 'macOS'
         shell: bash
         run: bash obs/package-macos.sh "$TARGET_ARCH" "$PACKAGE_VERSION"
-      - name: Compile, test, sign and notarize macOS
-        if: runner.os == 'macOS' && github.event_name == 'push' && github.ref_type == 'tag' && vars.MACOS_OFFICIAL_SIGNING == 'true'
-        shell: bash
-        env:
-          APPLE_CERTIFICATES_P12_BASE64: ${{ secrets.APPLE_CERTIFICATES_P12_BASE64 }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_APPLICATION_IDENTITY: ${{ secrets.APPLE_APPLICATION_IDENTITY }}
-          APPLE_INSTALLER_IDENTITY: ${{ secrets.APPLE_INSTALLER_IDENTITY }}
-          APPLE_NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
-          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
-          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
-        run: bash obs/sign-macos.sh "$TARGET_ARCH" "$PACKAGE_VERSION"
-      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
-        if: github.event_name == 'push' && github.ref_type == 'tag' && vars.INTERPRETER_PUBLIC_DISTRIBUTION_APPROVED == 'true'
-        with:
-          name: package-${{ matrix.platform }}
-          path: dist/*
-          if-no-files-found: error
-
-  verify:
-    if: github.event_name == 'push' && github.ref_type == 'tag' && vars.INTERPRETER_PUBLIC_DISTRIBUTION_APPROVED == 'true'
-    needs: [metadata, package]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          pattern: package-*
-          path: release
-      - name: Verify the matrix is complete and all checksums match
-        env:
-          VERSION: ${{ needs.metadata.outputs.version }}
-        run: python3 scripts/release.py verify release "$VERSION" --output SHA256SUMS.txt
-      - name: Save verified bundle for review
-        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
-        with:
-          name: release-candidate-v${{ needs.metadata.outputs.asset_version }}
-          path: |
-            release/
-            SHA256SUMS.txt
-          if-no-files-found: error
-
-  live-pilot:
-    if: github.event_name == 'push' && github.ref_type == 'tag' && vars.INTERPRETER_PUBLIC_DISTRIBUTION_APPROVED == 'true'
-    needs: metadata
-    uses: ./.github/workflows/macos-model-check.yml
-    with:
-      version: ${{ needs.metadata.outputs.asset_version }}
-
-  publish:
-    needs: [metadata, verify, live-pilot]
-    if: github.event_name == 'push' && github.ref_type == 'tag' && vars.INTERPRETER_PUBLIC_DISTRIBUTION_APPROVED == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c1 # v8.0.1
-        with:
-          name: macos-arm64-on-demand-pilot-v${{ needs.metadata.outputs.asset_version }}
-          path: release
-      - name: Validate and publish the Apple Silicon live pilot
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.metadata.outputs.asset_version }}
-          PRERELEASE: ${{ needs.metadata.outputs.prerelease }}
-          PUBLIC_DISTRIBUTION_APPROVED: ${{ vars.INTERPRETER_PUBLIC_DISTRIBUTION_APPROVED }}
-        run: |
-          set -euo pipefail
-          [[ "$PRERELEASE" == true ]] || { echo 'The live Interpreter pilot requires a prerelease tag.' >&2; exit 1; }
-          [[ -s LICENSE && "$PUBLIC_DISTRIBUTION_APPROVED" == true ]] || { echo 'Approve the project license and corresponding source before enabling public distribution.' >&2; exit 1; }
-          python3 scripts/live_release.py release "$VERSION"
-          asset="obs-lan-interpreter-v${VERSION}-macos-apple-silicon-on-demand.zip"
-          gh release create "$GITHUB_REF_NAME" "release/$asset" "release/$asset.sha256" \
-            --verify-tag --draft --prerelease --latest=false \
-            --title "OBS LAN Interpreter $GITHUB_REF_NAME (Apple Silicon)" \
-            --notes "Apple Silicon live pilot: local Whisper model downloads on demand, optional Argos Spanish to English, and Piper audio on the LAN. Installing the PKG does not fetch any model. Windows and Intel capture artifacts are CI-only."
-          printf '%s\n' "$asset" "$asset.sha256" | LC_ALL=C sort > expected-assets.txt
-          gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name' | LC_ALL=C sort > actual-assets.txt
-          diff -u expected-assets.txt actual-assets.txt
-          release_id="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" --jq .id)"
-          for file in "$asset" "$asset.sha256"; do
-            remote="$(gh api "repos/$GITHUB_REPOSITORY/releases/$release_id/assets" --jq ".[] | select(.name == \"$file\") | .digest")"
-            [[ "$remote" == "sha256:$(sha256sum "release/$file" | cut -d ' ' -f1)" ]]
-          done
-          gh release edit "$GITHUB_REF_NAME" --draft=false

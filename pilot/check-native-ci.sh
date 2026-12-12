@@ -101,11 +101,11 @@ if [[ "${OBS_LAN_CI_NATIVE_THIN_ONLY:-0}" == 1 ]]; then
     OBS_LAN_CI_HOST_PYTHON="$python" OBS_LAN_MAC_TEST_ONLY=1 OBS_LAN_MACOS_LIVE_CHECK=0 \
     OBS_LAN_CI_NATIVE_PKG_SMOKE=1 OBS_LAN_CI_NATIVE_VOICE_CACHE="$scratch/voice-cache" \
     OBS_LAN_CI_NATIVE_PKG_E2E=1 OBS_LAN_CI_NATIVE_BASE_WEIGHT="$scratch/whisper-cache/ggml-base.bin" \
-        bash obs/package-macos.sh arm64 0.0.1
+        bash obs/package-macos.sh arm64 "${OBS_LAN_NATIVE_ASSET_VERSION:-0.0.1}"
 else
     # Assemble, expand and exercise a private package without model weights.
     OBS_LAN_MAC_BUNDLED_RUNTIME="$runtime" OBS_LAN_MAC_TEST_ONLY=1 OBS_LAN_MACOS_LIVE_CHECK=0 \
     OBS_LAN_CI_NATIVE_PKG_SMOKE=1 OBS_LAN_CI_NATIVE_VOICE_CACHE="$scratch/voice-cache" \
     OBS_LAN_CI_NATIVE_PKG_E2E=1 OBS_LAN_CI_NATIVE_BASE_WEIGHT="$scratch/whisper-cache/ggml-base.bin" \
-        bash obs/package-macos.sh arm64 0.0.1
+        bash obs/package-macos.sh arm64 "${OBS_LAN_NATIVE_ASSET_VERSION:-0.0.1}"
 fi

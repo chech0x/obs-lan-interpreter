@@ -63,3 +63,50 @@ class NativeGate(unittest.TestCase):
             (folder/"macos-x86_64"/pkg).write_bytes(b"xar! substitute")
             with self.assertRaisesRegex(gate.ReleaseError,"checksum"):
                 gate.validate(folder,TAG,COMMIT,RUN)
+
+
+class StagePair(unittest.TestCase):
+    def pair(self, root, *, scope="Native release candidate " + TAG):
+        pkg = root / "tested.pkg"
+        src = root / "tested-source.tar.gz"
+        pkg.write_bytes(b"xar!native")
+        meta = {"project_commit": COMMIT, "project_license": "GPL-3.0-or-later",
+                "arch": "arm64", "scope": scope}
+        blob = json.dumps(meta).encode()
+        with tarfile.open(src, "w:gz") as archive:
+            member = tarfile.TarInfo("BUILD-RECEIPT.json")
+            member.size = len(blob)
+            archive.addfile(member, io.BytesIO(blob))
+        for p in (pkg, src):
+            p.with_name(p.name+".sha256").write_text(f"{gate.sha256(p)}  {p.name}\n", encoding="ascii")
+        return pkg, src
+
+    def test_only_tested_bytes_are_staged_with_new_public_names(self):
+        from stage_native_pair import stage
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            pkg, src = self.pair(root)
+            output = root / "out"
+            stage(pkg, src, output, "macos-arm64", TAG, COMMIT, RUN)
+            public, source, receipt = gate.names(TAG, "macos-arm64")
+            self.assertEqual((output/public).read_bytes(), pkg.read_bytes())
+            self.assertEqual((output/source).read_bytes(), src.read_bytes())
+            meta = json.loads((output/receipt).read_text())
+            self.assertEqual(meta["files"][public], gate.sha256(pkg))
+            self.assertEqual(set(meta["passed"]), gate.PROOFS)
+
+    def test_rejects_private_source_and_tampered_installer(self):
+        from stage_native_pair import stage
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            pkg, src = self.pair(root, scope="Private Mac only")
+            with self.assertRaisesRegex(gate.ReleaseError, "source receipt"):
+                stage(pkg, src, root/"out", "macos-arm64", TAG, COMMIT, RUN)
+            self.assertFalse((root/"out").exists())
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            pkg, src = self.pair(root)
+            pkg.write_bytes(b"xar!changed")
+            with self.assertRaisesRegex(gate.ReleaseError, "tested checksum"):
+                stage(pkg, src, root/"out", "macos-arm64", TAG, COMMIT, RUN)
+            self.assertFalse((root/"out").exists())
