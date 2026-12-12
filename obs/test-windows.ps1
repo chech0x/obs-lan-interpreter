@@ -72,6 +72,14 @@ try {
         if ($NativeThin) {
             & cl.exe /nologo /utf-8 /std:c++17 /Zc:__cplusplus /permissive- /EHsc /MD /O2 @qtIncludes (Join-Path $PSScriptRoot 'smoke-panel-windows.cpp') interpreter-dock.obj @qtImports /link /OUT:smoke-panel-windows.exe
             if ($LASTEXITCODE) { throw 'Native floating dock test build failed' }
+            if ($BuildStagedFeeder) {
+                New-Item -ItemType Directory -Path 'frontend-fixture' -Force | Out-Null
+                $dockSmoke = Join-Path $PSScriptRoot 'smoke-product-dock-windows.cpp'
+                & cl.exe /nologo /LD /utf-8 /std:c++17 /Zc:__cplusplus /permissive- /EHsc /MD /O2 /DFRONTEND_ADAPTER=1 @qtIncludes $dockSmoke @qtImports /link /OUT:frontend-fixture/obs-frontend-api.dll
+                if ($LASTEXITCODE) { throw 'Could not compile isolated frontend ABI adapter' }
+                & cl.exe /nologo /utf-8 /std:c++17 /Zc:__cplusplus /permissive- /EHsc /MD /O2 @qtIncludes $inc $dockSmoke @qtImports obs-import.lib /link /OUT:smoke-product-dock-windows.exe
+                if ($LASTEXITCODE) { throw 'Could not compile exact ZIP dock fixture' }
+            }
         }
     }
     & cl.exe /nologo /std:c11 /experimental:c11atomics /MD /O2 /LD $inc $local @inputs obs-import.lib @dockLink /link "/OUT:$module"

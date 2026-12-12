@@ -16,6 +16,7 @@ from urllib.request import ProxyHandler, build_opener
 import zipfile
 
 from windows_thin_package import verify_zip
+from windows_product_watchdog import WindowsProcesses
 import sys
 sys.path.insert(0, str(Path(__file__).with_name("ci_extracted")))
 from check import validate_and_acknowledge
@@ -121,6 +122,18 @@ def run(feeder, module, data, work, state_root, ip, pcm, *, offline):
             raise AssertionError("Test radio must require a key")
         for index,engine in ((1,"whisper"),(2,"argos")):
             if index==2:
+                if not offline:
+                    wait("native feeder delivered first original PCM",(controls/"fed-1").is_file,process,20)
+                    monitored=WindowsProcesses()
+                    pilot=data/"native-runtime/pilot.exe"
+                    old=monitored.read_or_retire(process,pilot,retire=True)
+                    assert old is not None,"Did not find one owned radio process at the exact extracted ZIP path"
+                    def recovered():
+                        candidate=monitored.read_or_retire(process,pilot)
+                        return candidate is not None and candidate!=old and ready()==(url,base,query)
+                    wait("owned radio recovery at the same listening address",recovered,process,55)
+                    assert hashlib.sha256((session/"qr.png").read_bytes()).digest()==before
+                    print("cold: exact owned Windows radio replaced by watchdog; original QR and URL preserved",flush=True)
                 (controls/"click-argos").touch()
                 def argos_ready():
                     value=state(session/"argos.json")
