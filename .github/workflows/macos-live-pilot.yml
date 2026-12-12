@@ -1,0 +1,73 @@
+name: Apple Silicon Argos Pilot
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ci/macos-live-pilot]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-live-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac-live:
+    name: Apple Silicon capture, Argos and Whisper tests
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      OBS_LAN_MACOS_LIVE_CHECK: '1'
+      RUST_TOOLCHAIN: '1.100.1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+        with:
+          path: |
+            .obs-lab/downloads
+            ~/.cache/obs-lan-interpreter-ci
+            ~/Library/Caches/pip
+          key: mac-live-arm64-argos-${{ hashFiles('obs/buildspec.json', 'pilot/mac_assets.py', 'pilot/argos_assets.py', 'pilot/mac*requirements.txt') }}
+      - name: Build and test the radio core
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(uname -m)" == arm64 ]]
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          node pilot/test-playback-queue.cjs
+          cargo +"$RUST_TOOLCHAIN" test --locked --offline
+          cargo +"$RUST_TOOLCHAIN" build --locked --offline --release --bin pilot
+          [[ "$(lipo -archs target/release/pilot)" == arm64 ]]
+      - name: Run native E2E with Argos and Whisper; build ad-hoc plugin
+        run: bash obs/package-macos.sh arm64 0.0.1
+      - name: Stage lightweight Apple Silicon pilot
+        shell: bash
+        run: |
+          set -euo pipefail
+          name=obs-lan-interpreter-v0.0.1-macos-apple-silicon-argos
+          stage="$RUNNER_TEMP/$name"
+          mkdir -p "$stage" handoff
+          cp dist/obs-lan-interpreter-v0.0.1-macos-arm64.pkg "$stage/"
+          cp pilot/{worker_macos.py,worker.py,settings_contract.py,speech_gate.py,mac_assets.py,mac-requirements.txt,mac-argos-requirements.txt,mac_translation.py,mac_argos.py,argos_assets.py,MACOS.md,MACOS-NOTICES.md} "$stage/"
+          install -m 755 target/release/pilot "$stage/pilot"
+          codesign --force --sign - "$stage/pilot"
+          codesign --verify --strict "$stage/pilot"
+          install -m 755 pilot/prepare-macos.sh "$stage/Preparar.command"
+          install -m 755 pilot/prepare-argos-macos.sh "$stage/Preparar-Argos.command"
+          install -m 755 pilot/start-macos.sh "$stage/Iniciar.command"
+          ditto -c -k --keepParent "$stage" "handoff/$name.zip"
+          python3 scripts/release.py checksum "handoff/$name.zip"
+          ls -lh handoff
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: macos-arm64-argos-pilot-v0.0.1
+          path: handoff/*
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14

@@ -1,0 +1,180 @@
+name: Full native product rehearsal
+
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/native-product-rehearsal.yml'
+      - 'Cargo.*'
+      - 'LICENSE'
+      - 'RUST-STDLIB-COPYRIGHT.html'
+      - 'obs/**'
+      - 'pilot/**'
+      - 'scripts/**'
+      - 'src/**'
+      - 'tests/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-product-rehearsal-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  metadata:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      asset_version: ${{ steps.release.outputs.asset_version }}
+      prerelease: ${{ steps.release.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: python3 -B -m unittest discover -s scripts -v
+      - name: Require a SemVer tag pointing to the default branch history
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        id: release
+        shell: bash
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git merge-base --is-ancestor "$GITHUB_SHA" "refs/remotes/origin/$DEFAULT_BRANCH"
+          python3 -B scripts/release.py metadata "$GITHUB_REF_NAME" --output "$GITHUB_OUTPUT"
+          printf 'tag=%s\n' "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+
+  native:
+    needs: metadata
+    name: ${{ matrix.platform }} full package
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-x64
+            runner: windows-2022
+          - platform: macos-arm64
+            runner: macos-26
+          - platform: macos-x86_64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    env:
+      RUSTUP_TOOLCHAIN: '1.100.1'
+      OBS_LAN_CI_NATIVE_SMOKE: '1'
+      OBS_LAN_NATIVE_RELEASE_TAG: ${{ needs.metadata.outputs.tag }}
+      OBS_LAN_NATIVE_ASSET_VERSION: ${{ needs.metadata.outputs.asset_version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Select pinned Rust with corresponding source
+        shell: bash
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rust-src
+      - name: Authenticate and extract the matching OBS Windows host
+        if: matrix.platform == 'windows-x64'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:PROCESSOR_ARCHITECTURE -cne 'AMD64') { throw 'Expected hosted Windows x64' }
+          $zip = python -B scripts/fetch_obs.py windows-x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $hostDir = Join-Path $env:RUNNER_TEMP 'obs-x64-host'
+          Expand-Archive -LiteralPath $zip -DestinationPath $hostDir
+          $dll = @(Get-ChildItem -LiteralPath $hostDir -Filter obs.dll -File -Recurse |
+            Where-Object { $_.Directory.Name -eq '64bit' -and $_.Directory.Parent.Name -eq 'bin' })
+          if ($dll.Count -ne 1) { throw 'Expected exactly one bin/64bit/obs.dll in the pinned host' }
+          "OBS_HOST_DIR=$($dll[0].Directory.Parent.Parent.FullName)" >> $env:GITHUB_ENV
+      - name: Exercise native Windows product ZIP, cold and offline-warm
+        if: matrix.platform == 'windows-x64'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo fetch --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --offline
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --locked --offline --release --bin pilot
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B pilot/test_notice_checkout.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -m unittest discover -s pilot -p test_mac_translation.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -m unittest discover -s pilot -p test_native_start.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # The host-side regression imports the model downloader, not the packaged Python.
+          $record = @(Get-Content -LiteralPath pilot/ci_bootstrap/windows-x64-wav-runtime.lock |
+            Where-Object { $_ -cmatch '^[0-9a-f]{64} certifi-[0-9.]+-py3-none-any\.whl ' })
+          if ($record.Count -ne 1) { throw 'Expected exactly one pinned certifi wheel' }
+          $digest, $name, $url = $record[0] -split ' '
+          if ($url -cnotmatch ('^https://files\.pythonhosted\.org/packages/[0-9a-f/]+/' + [regex]::Escape($name) + '$')) {
+            throw 'Unexpected certifi wheel origin'
+          }
+          $requirements = Join-Path $env:RUNNER_TEMP 'host-model-state-requirements.txt'
+          "certifi @ $url --hash=sha256:$digest" | Set-Content -LiteralPath $requirements -Encoding ascii
+          python -m pip --isolated --disable-pip-version-check install --no-index --no-deps --require-hashes -r $requirements
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File pilot/ci_bootstrap/test-windows-runtime-state.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B pilot/test_model_state_sharing.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./obs/rehearse-windows.ps1 -ObsRoot $env:OBS_HOST_DIR -Work (Join-Path $env:RUNNER_TEMP 'product') -FullProduct
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Stage the exact Windows ZIP and its corresponding source
+        if: matrix.platform == 'windows-x64' && needs.metadata.outputs.tag != ''
+        shell: pwsh
+        run: |
+          $base = Join-Path $env:RUNNER_TEMP 'product/packages/obs-lan-interpreter-windows-x64-private'
+          python -B scripts/stage_native_pair.py "$base.zip" "$base-source.tar.gz" (Join-Path $env:RUNNER_TEMP 'native-release') windows-x64
+          exit $LASTEXITCODE
+      - name: Exercise extracted Apple Silicon thin PKG, cold and offline-warm
+        if: matrix.platform == 'macos-arm64'
+        shell: bash
+        env:
+          OBS_LAN_CI_NATIVE_THIN_ONLY: '1'
+          OBS_LAN_CI_NATIVE_THIN_ARGOS: '1'
+          OBS_LAN_CI_THIN_SOURCE_RECEIPT: '1'
+        run: bash pilot/check-native-ci.sh
+      - name: Exercise extracted Intel thin PKG, cold and offline-warm
+        if: matrix.platform == 'macos-x86_64'
+        shell: bash
+        run: bash pilot/check-intel-ci.sh
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        if: needs.metadata.outputs.tag != ''
+        with:
+          name: native-${{ matrix.platform }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/native-release
+          if-no-files-found: error
+
+  publish:
+    needs: [metadata, native]
+    if: github.event_name == 'push' && github.ref_type == 'tag' && needs.metadata.outputs.tag != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: native-*-${{ github.run_attempt }}
+          path: candidate
+      - name: Verify native matrix, upload a draft and verify every GitHub digest before publication
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.metadata.outputs.tag }}
+          PRERELEASE: ${{ needs.metadata.outputs.prerelease }}
+        run: bash scripts/publish_native_release.sh

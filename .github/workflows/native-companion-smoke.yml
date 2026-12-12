@@ -1,0 +1,66 @@
+name: Private native companion smoke
+
+on:
+  push:
+    branches: [test/interpreter-native-smoke, test/interpreter-apple-dock-smoke]
+  workflow_dispatch:
+    inputs:
+      with_argos:
+        description: Verify optional Argos assets outside the package
+        type: boolean
+        default: false
+
+      with_thin:
+        description: Also test upstream-only thin PKG, cold and offline-warm
+        type: boolean
+        default: false
+
+      with_thin_argos:
+        description: Verify optional Argos on the thin PKG, cold and warm offline
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  native-smoke:
+    if: ${{ github.ref != 'refs/heads/test/interpreter-apple-dock-smoke' }}
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      OBS_LAN_CI_NATIVE_SMOKE: '1'
+      RUSTUP_TOOLCHAIN: '1.100.1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Assemble and expand a private ARM64 package; check extracted OBS/runtime loading
+        shell: bash
+        env:
+          OBS_LAN_CI_NATIVE_ARGOS: ${{ (github.event_name == 'push' || inputs.with_argos) && '1' || '0' }}
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          bash pilot/check-native-ci.sh
+      # No artifact upload or publishing. The staging script deletes its scratch.
+
+  thin-runtime-smoke:
+    if: ${{ inputs.with_thin || inputs.with_thin_argos || github.ref == 'refs/heads/test/interpreter-apple-dock-smoke' }}
+    runs-on: macos-26
+    timeout-minutes: 35
+    env:
+      OBS_LAN_CI_NATIVE_SMOKE: '1'
+      OBS_LAN_CI_NATIVE_THIN_ONLY: '1'
+      OBS_LAN_CI_NATIVE_THIN_ARGOS: ${{ (inputs.with_thin_argos || (github.event_name == 'push' && github.ref == 'refs/heads/test/interpreter-apple-dock-smoke')) && '1' || '0' }}
+      OBS_LAN_CI_THIN_SOURCE_RECEIPT: '1'
+      RUSTUP_TOOLCHAIN: '1.100.1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the private thin PKG on ARM64, cold then warm offline
+        shell: bash
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rust-src
+          bash pilot/check-native-ci.sh
+      # No artifact upload or publishing.

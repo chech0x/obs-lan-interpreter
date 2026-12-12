@@ -1,42 +1,57 @@
-# SPEC: Intérprete LAN para OBS
+# SPEC: OBS LAN Interpreter
 
-Estado: borrador verificable, anterior a la implementación.
-Entorno de prueba inicial: Windows x64, OBS Studio 33.1.0-beta1. No se instala el plugin en el OBS en uso durante el desarrollo.
+Alcance de la versión de prueba. El estado por plataforma, las pruebas y los pendientes viven en [TASKS.md](TASKS.md). Que una función pase en laboratorio no significa que esté en `main`, en un paquete publicado o validada en un evento real.
 
-## Resultado
-Un filtro de audio seleccionable en OBS captura la fuente donde se coloca (por ejemplo, Mic/Aux o una entrada dedicada), sin modificar su señal. El intérprete segmenta habla, transcribe, traduce y sintetiza en vivo. Un servidor compañero reproduce solo la voz traducida en celulares de la misma LAN. V1: español a inglés; origen seleccionable entre los admitidos por el modelo, destino seleccionable solo si hay un traductor y una voz local para ese idioma. El sistema no transmite por OBS, no añade pistas ni inserta subtítulos. No requiere archivos intermedios. Guardar texto para diagnóstico será optativo, desactivado de fábrica.
+## F01. Audio e interpretación en vivo
 
-## Arquitectura
-1. Filtro libobs mediante un adaptador C mínimo, compilado con la plantilla oficial; núcleo y servicio compañero en Rust. La unión usa ABI C y evita que las excepciones atraviesen la frontera. El callback entrega el audio original intacto y copia a una cola acotada preasignada; nunca espera red, disco o inferencia. Un consumidor fuera del callback prepara PCM mono 16 kHz.
-2. Servicio compañero: por defecto descarga una vez un modelo multilingüe whisper.cpp versionado, verifica su integridad y lo cachea. Opción de seleccionar archivo ya instalado; servidor Whisper local existente como adaptador posterior, con prueba de compatibilidad y timeout, no dependencia del Docker actual. Sin nube durante la sesión. Usar modelos multilingües compatibles con traducción, no modelos .en ni turbo en la ruta de traducción Whisper.
-3. Cierre de frases: VAD + pausa de 600 ms como hipótesis inicial; silencio no produce frases. Si el habla sigue, cerrar preferentemente en una frontera disponible y aplicar un tope de 7 s. No descartar voz en la frontera, publicar solo segmentos finales con secuencia monotónica. Sin exigir puntuación completa para impedir latencia sin límite. Ajustar umbrales con audio en español de la MR18.
-4. Separar transcripción, traducción y TTS como contratos. Para la primera prueba medir Whisper directo a inglés desde el mismo tramo contra transcripción en español + traductor textual local. Si se requieren ambas salidas y se elige la ruta directa, son dos inferencias y hay que medir su costo. Para destinos diferentes del inglés usar un traductor textual local compatible. En V1, Piper es el motor TTS local y usa una voz inglesa. OBS conserva la voz original en español; la radio lleva solo el audio en inglés generado por Piper. Revisar la licencia del motor y de la voz elegida antes de empaquetar.
-5. Radio: WebRTC de solo recepción con Opus como objetivo, una síntesis compartida entre oyentes, sin transmitir el original. Página del reproductor y señalización en el servicio compañero. Descubrimiento por mDNS/DNS-SD en red local; publicar también URL con IP y QR. Evaluar la ruta de señalización y HTTPS en Safari/Chrome reales; no suponer confianza en un certificado local ni que mDNS cruza VLAN o redes de invitados. Sin abrir puertos hacia Internet. Botón explícito de reproducir, código de sala para conexiones y control de inicio/parada. La interfaz LAN se elige explícitamente; el canal de ingreso desde OBS queda en loopback.
-6. Cola acotada también para voz. Si inferencia o TTS no siguen el ritmo, omitir tramos atrasados según política explícita y mostrar cuántos; no narrar varios minutos de retraso ni cambiar el audio original. Si reinicia el servicio, el filtro deja pasar la fuente sin esperar. No conservar audio ni transcripciones por defecto.
+- Filtro para una fuente de audio de OBS. Pasa el original sin cambios y copia el PCM a una cola acotada. El callback no espera inferencia, disco ni red.
+- Flujo local: segmentación y admisión de habla → Whisper → traducción Whisper o Argos → Piper. La ruta inicial es español a inglés; Argos solo aparece para pares de idiomas admitidos y una vez preparado. No etiquetar como Argos una salida de respaldo.
+- OBS conserva su mezcla. Los celulares reciben solo la voz traducida por la radio local. Los subtítulos se agregan a una escena únicamente si el operador añade una Fuente de navegador. No guardar grabaciones ni transcripciones por defecto.
 
-## TDD (Chicago, rojo → verde → refactor)
-- Segmentador puro: fixture PCM con silencio, voz, pausas breves y finales, voz continua, audio fragmentado y límite exacto. Para cada caso verificar emisión única, timestamps, orden y tope; usar el segmentador real. Probar cambios de tamaño de chunk sobre la misma señal.
-- Captura: probar que el callback pasa el audio intacto y entrega copia al consumidor; simular cola llena con la implementación real, sin bloquear. Prueba de carga, desconexión y apagado con cola real.
-- Motores: integración con un WAV propio o sintético en español. Reconocer frases y palabras clave (no igualdad exacta del modelo); comprobar inglés inteligible y audio decodificable, registrar latencia por etapa. Fallos de modelo ausente, checksum erróneo e idioma sin motor no activan la radio silenciosamente.
-- Radio: dos clientes reales (Safari iOS y Chrome Android), mismo audio ordenado, reconexión, acceso por IP cuando falla mDNS y aislamiento de clientes lentos. Verificar en red del evento, donde el Wi-Fi puede aislar dispositivos.
-- Paquetes: Windows x64 y macOS (arm64; universal si se valida también Intel). CI en sistemas nativos, smoke test de carga y desinstalación; firma/notarización para distribución macOS. Probar tanto la versión instalada de OBS como una estable soportada, sin asumir compatibilidad binaria.
-- Fixtures, reloj controlado y adaptadores de prueba solo en las fronteras: no mockear el objeto bajo prueba.
+## F02. Instalación y ciclo de vida
 
-## Ciclo de vida de la radio (requisito de aceptación)
+- Un paquete por plataforma y arquitectura: Windows x64, Mac Apple Silicon y Mac Intel x86_64. El filtro arranca el servicio sin consola, WSL ni Docker. La primera preparación obtiene dependencias y modelos verificados por SHA-256; una vez preparados, reutiliza la caché sin internet.
+- Mostrar el modelo activo, descarga, validación y carga. Argos es opcional y se prepara en segundo plano, sin detener Whisper ni la radio. Una descarga que sigue avanzando no se corta por un plazo fijo de cuatro minutos; el supervisor controla inactividad y un tope total, muestra avance y permite reintentar.
+- Una radio por ámbito del bloqueo vigente. La segunda instancia no pisa puertos, no muestra el QR ajeno ni mata procesos que no posee. Al colgarse el servicio, recuperar la radio en el mismo origen, puerto y enlace de la sesión. Al cerrar OBS, retirar el anuncio local, cerrar listeners y terminar solo los procesos propios.
+- El contrato probado de la radio usa HTTP local y eventos SSE con clips PCM WAV limitados. WebRTC/Opus queda como alternativa futura, no como requisito del paquete actual. Si la radio no sigue el ritmo, mantener colas acotadas y no acumular minutos de retraso.
 
-- Una sola instancia por equipo, incluso al abrir dos copias al mismo tiempo o lanzar desde OBS y desde el ejecutable. Adquirir un bloqueo exclusivo del sistema operativo, con nombre o ubicación estable e independiente del usuario, puerto y carpeta de instalación, antes de abrir puertos, cargar modelos o anunciar mDNS. Mantenerlo hasta terminar el cierre. Si no se puede adquirir o comprobar el bloqueo, no iniciar una segunda radio. Informar «La radio ya está en ejecución» al detectar otra instancia y terminar sin tocarla; diferenciar un error de permisos. No usar la mera existencia de un archivo ni matar procesos ajenos.
-- Apagado ordenado por el control Detener, cierre de la aplicación o señal de terminación soportada. La transición es idempotente: cortar entrada y nuevas conexiones, retirar el anuncio mDNS, descartar la cola pendiente y permitir terminar solo el fragmento que ya se está emitiendo. Plazo total propuesto: 5 s; al vencer, cancelar el trabajo restante. Cerrar sesiones y puertos, detener los procesos auxiliares propios y liberar el bloqueo al final. El original de OBS sigue intacto.
-- TDD con procesos reales: dos arranques simultáneos producen exactamente una radio; la segunda no anuncia ni se conecta y deja a la primera intacta. Verificar cierre con y sin oyentes, con trabajo activo y con un motor bloqueado, y reinicio inmediato sin puertos ni procesos huérfanos. Simular caída forzada y comprobar que no queda un bloqueo persistente tras salir. Validar en Windows y macOS.
+## F03. Panel flotante
 
-## Hitos y aceptación
-A. Iteración 1: rojo/verde del segmentador offline y filtro que copia PCM sin alterar OBS.
-B. Corte vertical: un WAV en español entra al filtro y dos teléfonos escuchan inglés por LAN. Una segunda ejecución sin Internet debe funcionar con modelos ya cacheados.
-C. Medir desde fin de frase real hasta primer sample reproducido (p50/p95), además de retardo de cola, pérdidas y consumo con OBS grabando. Meta inicial a validar: p50 menor a 3 s y p95 menor a 5 s, sin acumulación en ensayo de 30 minutos. Medir en Windows y luego en Mac antes de comprometer estas cifras.
-D. Empaquetado reproducible y piloto en red real. No publicar ni cambiar configuración de producción en esta etapa.
+- Panel desmontable de OBS accesible también en **Paneles → OBS LAN Interpreter**. Se abre flotando una vez por sesión al activar un filtro, cuando OBS está listo, sin robar foco. Si se cierra manualmente, no se vuelve a abrir por actualizaciones del motor, reconexión ni filtrado de audio; el operador puede volver a abrirlo o acoplarlo.
+- Recuperar el panel compacto y vertical: fondo azul oscuro, título **Panel de radio local**, estado destacado de la radio, modelo, QR grande centrado, enlace, botón ancho **Copiar enlace de escucha** y opción **Siempre encima**. Mantener contraste, navegación y escalado. El QR y el enlace corresponden al modo de acceso activo y se deshabilitan si el servicio no está listo.
+- Windows tiene prioridad. Reutilizar el mismo panel en macOS, con el SDK Qt del host, sin distribuir un segundo Qt. Abrir o cerrar el panel no cambia las escenas ni la mezcla de audio.
 
-## Referencias
-- https://docs.obsproject.com/reference-sources
-- https://github.com/obsproject/obs-plugintemplate
-- https://github.com/ggml-org/whisper.cpp/blob/master/examples/cli/README.md
-- https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy
+## F04. Dos overlays de texto
 
+- Mostrar dos enlaces copiables en las **propiedades del filtro**, uno para **Texto original** y otro para **Texto traducido**. Cada enlace agrega una Fuente de navegador de OBS independiente con fondo transparente, sin audio ni recursos remotos.
+- Cada página y su flujo reciben solo su texto. Renderizar como texto, no como HTML. Al expirar el último segmento, perder conexión o revocar acceso, limpiar la pantalla; el cliente puede reconectar sin conservar el texto viejo.
+- Validar las dos fuentes juntas en una escena y en el video compuesto. No asumir que pasar un test web o de libOBS equivale a probar el navegador integrado de OBS.
+
+## F05. Acceso LAN y URL estable
+
+- **Radio y overlays sin clave** por defecto en la red local, según la última decisión del operador. También se puede elegir **Solo overlays sin clave** o **Con clave**. Mantener elecciones explícitas existentes. Si todavía no hay configuración válida o no se puede leer, no abrir acceso sin clave.
+- El acceso sin clave solo cubre lectura para oyentes y overlays; nunca abre controles, diagnóstico privado ni entrada PCM. No ampliar la interfaz de escucha ni abrir puertos hacia internet. Advertir: quien esté en la misma LAN puede escuchar/ver cuando se habilita el alcance correspondiente.
+- Sin clave, los enlaces persisten entre sesiones mientras se mantenga el nombre local o la IP y el puerto. Probar `.local` y usar IP como respaldo en redes que no resuelven mDNS. El acceso activo, la URL copiada y el QR deben coincidir.
+
+## F06. Filtro de habla y alucinaciones
+
+- Aplicar una defensa por capas antes de Piper: energía por ventanas, VAD y pausas, luego admisión según confianza disponible, evidencia acústica y repetición. Las frases típicas de alucinación son una señal contextual: **«gracias» real se conserva**. No inventar métricas que el backend no entregue ni aplicar una lista negra absoluta.
+- Pruebas locales primero (rojo → verde → refactor): silencio, ruido/tono de prueba, voz clara y débil, voz mezclada, pausa larga, créditos y bucles de texto. Mantener el PCM original y no sintetizar una frase que no pasó el filtro.
+- Los acordes sintéticos no validan rechazo de música instrumental o canto en general. Para reclamarlo, usar un corpus etiquetado y medir falsos positivos, pérdida de habla y latencia. Silero y clasificadores opcionales requieren revisar integración, rendimiento, licencia y huellas de los modelos; no habilitarlos por su nombre ni por una sola prueba.
+
+## F07. Aceleración GPU local de Whisper (prioridad previa a afinar F06)
+
+- CPU por defecto, sin descargas de GPU ni cambios para instalaciones existentes. Mostrar **Usar GPU (Whisper)** en las propiedades solo después de que el paquete y el equipo confirmen un backend compatible mediante una prueba local acotada y fuera del callback de audio: detectar el dispositivo no basta; verificar runtime/controlador, carga e inferencia mínima. El panel debe distinguir preferencia de backend en uso (**CPU**, **NVIDIA CUDA**, **Apple Metal**, o el backend que finalmente apruebe la matriz). Un fallo de detección, memoria, carga o inferencia vuelve a CPU sin perder el QR ni el puerto; mostrar causa resumida, no repetir intentos en bucle.
+- Aplicar el cambio en un límite seguro entre frases, sin bloquear OBS ni mantener dos modelos cargados de forma regular. Mantener captura original intacta, colas acotadas, panel y radio operativos; si el worker debe reiniciarse, conservar la URL y recuperarse sin abrir una segunda instancia ni tocar procesos ajenos. El modo CPU debe funcionar sin instalar ni cargar componentes de GPU.
+- Secuencia: Windows x64 con NVIDIA/CUDA primero, luego Apple Silicon con Metal; Mac Intel por separado solo si se verifica un backend compatible y hay equipo para ensayarlo. Mantener CPU donde no se verifique. Alcance: inferencia de Whisper, incluidas sus tareas de transcripción y traducción cuando corresponda; no implica aceleración de Argos, Piper ni Silero.
+- Las opciones de upstream requieren que el binario incluya el backend. Auditar por plataforma los artefactos, dependencias nativas y licencias; si se necesita variante, fijar huellas y fuentes. Evidencia actual: el worker compartido fija `use_gpu=False`; en Windows probamos el runtime de la rueda CPU y en Intel la receta deshabilita Metal y Core ML. En Apple Silicon, la rueda fijada no acredita por sí sola que el paquete use Metal. Véanse [pywhispercpp](https://github.com/absadiki/pywhispercpp#installation) y [whisper.cpp](https://github.com/ggml-org/whisper.cpp#readme).
+- Antes de declarar soporte: pruebas de capacidad y retorno a CPU (sin GPU, binario CPU, controlador incompatible, falta de memoria o fallo de carga); verificar que se use realmente el backend elegido y no CPU silenciosamente. Con el mismo modelo/audio, comparar latencia p50/p95 de fin de frase a PCM, memoria (RAM/VRAM), calidad de transcripción/traducción y continuidad bajo carga de OBS. Exigir cero cambios al PCM original, una sola radio y la misma URL tras fallo/recuperación, sin degradación del audio ni de la grabación/transmisión concurrente observada en OBS. Separar prueba de laboratorio de validación real por arquitectura.
+
+## Criterio para cerrar una entrega
+
+1. Tests unitarios locales con el componente bajo prueba real; adaptadores solo en las fronteras. Captura intacta, colas y apagado probados.
+2. Paquete exacto extraído y probado en su arquitectura: arranque, caché en frío y reutilización sin red, audio de Whisper y de Argos identificado, QR estable al recuperar y cierre limpio.
+3. Indicar por separado pruebas en OBS real: micrófono, capas de subtítulos, panel y reproducción con celular en la red local. Medir p50/p95 desde fin de frase a audio antes de prometer cifras.
+4. Código fuente correspondiente y huellas del paquete que se entrega. Un PKG de prueba sin notarizar no es un release público. La matriz pública debe pasar completa antes de publicar.
+
+Referencias del proyecto: [OBS](https://docs.obsproject.com/reference-sources), [plantilla oficial de plugins](https://github.com/obsproject/obs-plugintemplate), [whisper.cpp](https://github.com/ggml-org/whisper.cpp).
