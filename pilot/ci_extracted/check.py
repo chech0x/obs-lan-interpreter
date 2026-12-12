@@ -49,6 +49,15 @@ def listen_closed(number):
         return probe.connect_ex(("127.0.0.1", number)) != 0
 
 
+def packet_budget(*, intel, phase, engine):
+    """Keep the native-host acceptance bound explicit per test phase."""
+    if intel and engine == "argos":
+        return 75
+    if intel and phase == 1 and engine == "whisper":
+        return 45
+    return 20
+
+
 def validate_and_acknowledge(packet, engine, acknowledgement):
     """Test fixture release signal: a packet must pass every assertion first."""
     assert (packet["source_lang"], packet["target_lang"],
@@ -162,22 +171,37 @@ def exercise(exe, pkg_plugin, scratch, voice, weights, *, mode="bundled", argos=
                 def check_packet(phase, engine="whisper"):
                     with opener.open(listening + "/stream" + ("" if phase == 1 else query), timeout=7) as stream:
                         assert stream.headers.get_content_type() == "text/event-stream"
-                        # Hosted x86_64 CPU Phase 1 already used 15.15 s end to end.
-                        # Allow the first Argos model load and translation on that runner;
-                        # leave the ordinary Apple Silicon and Whisper bounds unchanged.
+                        # On hosted Intel, Phase 1 previously took >15s, and
+                        # one observed 20s timeout still had a healthy owner and model.
+                        # Extend only that specific path; a real decoded WAV is required.
                         slow_intel_argos = intel and engine == "argos"
                         if slow_intel_argos:
                             (controls/"intel-argos-budget").touch()
+                        budget = packet_budget(intel=intel,phase=phase,engine=engine)
+                        print(f"{mode}: feeding phase={phase} engine={engine} budget={budget}s",
+                              flush=True)
                         started = time.monotonic()
                         (controls/f"feed-{phase}").touch()
-                        budget = 75 if slow_intel_argos else 20
                         deadline = started + budget
+                        keepalives = 0
+                        def live_records(kind):
+                            records={}
+                            for p in run.glob(f"{kind}-[12]"):
+                                try:
+                                    records[p.name]=not gone(int(p.read_text()))
+                                except (OSError,ValueError):
+                                    records[p.name]="unavailable"
+                            return records
                         for line in stream:
                             if time.monotonic() > deadline:
                                 raise TimeoutError(
                                     f"No translated packet in {budget}s: phase={phase} "
-                                    f"expected={engine} feeder_done={(controls/f'fed-{phase}').exists()} "
-                                    f"owner_exit={owner.poll()}")
+                                    f"expected={engine} elapsed={time.monotonic()-started:.2f}s "
+                                    f"feeder_done={(controls/f'fed-{phase}').exists()} "
+                                    f"owner_exit={owner.poll()} sse_comments={keepalives} "
+                                    f"radio_alive={live_records('radio')} worker_alive={live_records('worker')}")
+                            if line.startswith(b":"):
+                                keepalives += 1
                             if not line.startswith(b"data: "):
                                 continue
                             packet = json.loads(line[6:])

@@ -6,7 +6,7 @@ import tempfile
 import unittest
 import wave
 
-from check import validate_and_acknowledge
+from check import packet_budget, validate_and_acknowledge
 
 
 class Ack(unittest.TestCase):
@@ -29,6 +29,16 @@ class Ack(unittest.TestCase):
             self.assertEqual(validate_and_acknowledge(packet, "argos", marker), len(sound.getvalue()))
             self.assertTrue(marker.is_file())
 
+
+
+
+class PacketBudget(unittest.TestCase):
+    def test_only_initial_intel_whisper_budget_changes(self):
+        self.assertEqual(packet_budget(intel=True,phase=1,engine="whisper"),45)
+        self.assertEqual(packet_budget(intel=True,phase=2,engine="whisper"),20)
+        self.assertEqual(packet_budget(intel=True,phase=2,engine="argos"),75)
+        self.assertEqual(packet_budget(intel=False,phase=1,engine="whisper"),20)
+        self.assertEqual(packet_budget(intel=False,phase=2,engine="argos"),20)
 
 if __name__ == "__main__":
     unittest.main()
