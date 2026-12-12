@@ -15,7 +15,8 @@ Corte: 11 de diciembre de 2026, 21:07 Chile. Requisitos y criterios: [SPEC.md](S
 
 - [x] **W-01, laboratorio:** validar el panel rediseñado, apertura automática, cierre manual, QR y retiro del dock; reunir fuentes y SHA-256 del mismo ZIP.
 - [ ] **W-01, manual:** confirmar estilo a escala habitual, no robo de foco, «Siempre encima» y comportamiento desde el OBS de uso real.
-- [ ] **W-02:** probar los overlays en dos Fuentes de navegador dentro de un OBS aislado, con fondo realmente transparente en la composición. Verificar que no se crucen original/traducción y se borren si la radio se detiene.
+- [x] **W-02, navegador aislado:** verificar píxeles transparentes, separación español/inglés, limpieza al cortar el servidor y reenganche con el mismo puerto en Chromium headless. HTTP/SSE del binario real también probado por loopback.
+- [ ] **W-02, OBS manual:** probar los overlays en dos Fuentes de navegador dentro de un OBS aislado, con fondo realmente transparente en la composición. Verificar que no se crucen original/traducción y se borren si la radio se detiene.
 - [ ] **W-02:** comprobar acceso por IP/QR desde un segundo dispositivo. En los modos sin clave solo se abre la lectura autorizada; diagnóstico y entrada PCM se mantienen privados. Confirmar que la URL persiste en dos sesiones con el mismo nombre/IP y puerto.
 - [x] **M-01, CI ARM64:** verificar el panel y la cadena completa en el PKG integrado.
 - [ ] **M-01, entrega y manual:** entregado con fuentes y SHA-256; falta verificar micrófono y teléfono en Mac físico cuando esté disponible.
@@ -33,6 +34,6 @@ Corte: 11 de diciembre de 2026, 21:07 Chile. Requisitos y criterios: [SPEC.md](S
 | Windows, arranque/radio/Argos | Prueba libOBS con audio sintético, cuelgue real simulado, audio original intacto, cierre y puertos libres. En OBS habitual el operador confirmó Argos después de preparar la caché. El ZIP corregido de descarga lenta fue entregado. |
 | Windows, panel | El ZIP inicial se vio en OBS real; `034451f` verifica diseño de referencia y autoapertura en laboratorio. Falta probar esa revisión manualmente. |
 | Filtro inicial F06 | 23 pruebas locales pasaron. El worker real no emitió con silencio ni acorde sintético y sí con voz baja, voz sobre acorde y voz después de una pausa. No es una validación general de música/canto. |
-| Acceso y overlays F04/F05 | Probados en HTTP/SSE loopback con audio sintético: alcance por modo, separación del texto, limpieza, cambio/revocación de acceso y reproducción no regresionada. Queda validación visual y LAN física W-02. |
+| Acceso y overlays F04/F05 | Probados en HTTP/SSE loopback con audio sintético: alcance por modo, separación del texto, limpieza, cambio/revocación de acceso y reproducción no regresionada. Chromium headless verificó el alfa y la reconexión. Quedan el compositor real de OBS y el segundo dispositivo; pasos en [Subtítulos](docs/captions.md). |
 
 Al cerrar: anotar commit o ejecución, qué fue frío/caliente, cuál era el host real y qué se validó manualmente. No confundir «implementado», «pasó en laboratorio», «entregado» y «confirmado en uso».

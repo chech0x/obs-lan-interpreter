@@ -16,3 +16,13 @@
 ## Verificación
 
 `cargo test --locked`, `node pilot/test-caption-browser.cjs` y `node pilot/test-playback-queue.cjs`. Tras compilar `pilot`, ejecuta `python -B pilot/test_captions_transport.py <ruta-al-binario-pilot>`: usa audio sintetizado de prueba y un worker fijo, sin micrófono ni servidor existente.
+
+### W-02: prueba física en OBS y un segundo dispositivo
+
+1. Usa un OBS aislado o una escena de prueba fuera de la transmisión. Activa el filtro y espera **Radio activa**. En la escena, agrega una fuente **Color** y, encima, dos **Fuentes de navegador** con las URLs de **Original** y **Traducido**. Desmarca «Archivo local». Dales, por ejemplo, 1920 × 180 y ubícalas en franjas distintas para distinguirlas. El color debe verse por detrás y solo deben aparecer letras.
+2. Desde otro dispositivo físico conectado por Wi‑Fi a la misma red de confianza (no la red de invitados ni datos móviles), abre ambas URLs o escanea el QR de la radio para verificar también el audio. Si el nombre local no resuelve, usa la URL por IP. No abras puertos ni cambies el firewall para esta prueba; si la red separa los clientes, anota el bloqueo y usa una red de prueba autorizada.
+3. Di una frase inequívoca en español, por ejemplo «La puerta azul está abierta». Comprueba la misma frase solo en **Original**, su versión en inglés solo en **Traducido**, y el audio en inglés al escuchar la radio. Guarda solo el resultado de la prueba; no compartas enlaces con clave ni captures texto privado.
+4. Deja de hablar y confirma que ambos textos desaparezcan. Cierra únicamente el OBS aislado y verifica que el teléfono y las fuentes se queden sin texto. Si vuelves a iniciar **sin clave**, con la misma IP y el mismo puerto, deja los enlaces abiertos y confirma que reciben una frase nueva sin repetir la anterior. En **Con clave** puede ser necesaria una URL nueva en otra sesión.
+5. Para verificar el alcance con URL sin clave, copia el enlace en una ventana privada fuera de la sesión previa: **Solo overlays** debe mostrar los overlays pero no la radio sin clave, y **Con clave** debe rechazar las URLs privadas sin el parámetro. No es necesario probar ni tocar la entrada PCM.
+
+La verificación automatizada de navegador usa Chromium headless y una fuente SSE sintética, no el compositor de OBS ni un segundo dispositivo. Ejecuta `node pilot/test-caption-chromium.cjs <ruta-a-Chrome-o-Chromium>` con Node 22 o posterior; usa un perfil temporal, solo loopback y no guarda capturas. La prueba HTTP/SSE existente usa el binario real de pilot y un worker sintético. Mantén los dos pasos físicos como pendientes hasta probarlos realmente.
