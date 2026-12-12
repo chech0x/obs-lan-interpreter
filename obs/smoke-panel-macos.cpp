@@ -72,6 +72,6 @@ int main(int argc,char **argv) {
     obs_shutdown();
     QCoreApplication::processEvents();
     if (dock || removed!=1) return 8;
-    std::puts("Extracted ARM64 module registered, auto-floated once and removed its Qt dock with libOBS via the frontend ABI fixture");
+    std::puts("Extracted macOS module registered, auto-floated once and removed its Qt dock with libOBS via the frontend ABI fixture");
     return 0;
 }

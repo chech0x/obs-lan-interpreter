@@ -135,7 +135,9 @@ def main():
             print(json.dumps(dict(es=original, en=translated, source_lang=c["source"] if c["source"] != "auto" else "und",
                                   target_lang="en", translation_engine=engine, **clip)), flush=True)
         except PcmWavLimitError as exc:
-            print(f"mac speech worker: skipped entire translated phrase: {exc}", file=sys.stderr, flush=True)
+            print(f"mac speech worker: skipped translated phrase: {exc}; "
+                  f"engine={engine} ASR_chars={len(original)} translated_chars={len(translated)}",
+                  file=sys.stderr, flush=True)
             print(json.dumps({"error": type(exc).__name__}), flush=True)
         except Exception as exc:
             print(f"mac speech worker: {type(exc).__name__}", file=sys.stderr, flush=True)

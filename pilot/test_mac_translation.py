@@ -1,3 +1,4 @@
+from mac_argos import admissible_translation
 """CI tests for the offline Mac translation strategy (stdlib only)."""
 import json
 import tempfile
@@ -6,6 +7,25 @@ from pathlib import Path
 from worker import settings
 from mac_translation import translate
 from mac_argos import ArgosTextTranslator
+
+
+class ArgosAdmission(unittest.TestCase):
+    def test_default_precision_is_only_full_on_intel_macos(self):
+        from mac_argos import default_compute_type
+        self.assertEqual(default_compute_type("Darwin", "x86_64"), "float32")
+        self.assertEqual(default_compute_type("Darwin", "arm64"), "int8")
+        self.assertEqual(default_compute_type("Windows", "AMD64"), "int8")
+        self.assertEqual(default_compute_type("Linux", "x86_64"), "int8")
+
+    def test_silent_failure_never_becomes_speech(self):
+        original = "Buenos dias, familia. Estamos probando la radio."
+        self.assertTrue(admissible_translation(original, "Good morning, family. We are testing the radio."))
+        self.assertFalse(admissible_translation(original, ""))
+        self.assertFalse(admissible_translation(original, "mainstream"*256))
+        self.assertFalse(admissible_translation(original, "mainstream"*5))
+        self.assertFalse(admissible_translation(original, "This is a test. "*5))
+        self.assertFalse(admissible_translation(original, "unrelated "*35))
+        self.assertTrue(admissible_translation("Santo, santo, santo", "Holy, holy, holy"))
 
 
 class TranslationTests(unittest.TestCase):

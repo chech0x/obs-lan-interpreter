@@ -1,11 +1,31 @@
 """Argos es-en 1.9 with local CTranslate2, without Stanza, Torch or downloads."""
 import json
+import platform
 import re
 from pathlib import Path
 
 
+def admissible_translation(source, target):
+    """Keep clearly degenerate autoregressive continuations out of the speech path."""
+    if not target or len(target) > max(120, 4 * len(source) + 24):
+        return False
+    folded = "".join(ch for ch in target.casefold() if ch.isalnum())
+    if not folded:
+        return False
+    # Detect repeated phrases as well as fused subword loops. Do not reject
+    # shorter deliberate repetitions such as "Holy, holy, holy".
+    return re.search(r"(.{4,40})\1{4,}", folded) is None
+
+
+def default_compute_type(system, machine):
+    # Exact native Intel oracle 48901031524 showed repetitive continuations
+    # with int8, while float32/AVX2 preserved the sentence. Other OS/CPUs keep
+    # their existing, verified inference path.
+    return "float32" if (system, machine) == ("Darwin", "x86_64") else "int8"
+
+
 class ArgosTextTranslator:
-    def __init__(self, folder):
+    def __init__(self, folder, *, compute_type=None, intra_threads=4):
         from ctranslate2 import Translator
         from sacremoses import MosesDetokenizer, MosesPunctNormalizer, MosesTokenizer
         from subword_nmt.apply_bpe import BPE
@@ -18,8 +38,10 @@ class ArgosTextTranslator:
         self.detokenizer = MosesDetokenizer(lang="en")
         with (assets / "bpe.model").open(encoding="utf-8") as source:
             self.bpe = BPE(source)
-        self.translator = Translator(str(assets / "model"), device="cpu", compute_type="int8",
-                                     inter_threads=1, intra_threads=4)
+        if compute_type is None:
+            compute_type = default_compute_type(platform.system(), platform.machine())
+        self.translator = Translator(str(assets / "model"), device="cpu", compute_type=compute_type,
+                                     inter_threads=1, intra_threads=intra_threads)
         self.prefix = metadata.get("target_prefix", "")
 
     def __call__(self, text):

@@ -52,6 +52,41 @@ class PackageLayout(unittest.TestCase):
         with self.assertRaises(AssertionError):
             verify(self.expanded, "0.0.1", thin=True)
 
+    def test_amd64_thin_requires_its_own_architecture_and_lock(self):
+        self.make_thin()
+        dist = self.expanded / "Distribution"
+        dist.write_text(dist.read_text().replace('hostArchitectures="arm64"', 'hostArchitectures="x86_64"'))
+        with self.assertRaises(AssertionError):
+            verify(self.expanded, "0.0.1", thin=True)
+        with self.assertRaises(AssertionError):
+            verify(self.expanded, "0.0.1", thin=True, arch="x86_64")
+        (self.runtime / "bootstrap/arm64-wav-runtime.lock").unlink()
+        (self.runtime / "bootstrap/x86_64-wav-runtime.lock").touch()
+        with self.assertRaisesRegex(AssertionError, "No sealed Intel wheel"):
+            verify(self.expanded, "0.0.1", thin=True, arch="x86_64")
+        from intel_wheel_receipt import WHEEL, digest
+        from test_intel_wheel_receipt import make_wheel
+        wheel_dir = self.runtime / "bootstrap/intel-wheel"
+        wheel_dir.mkdir()
+        make_wheel(wheel_dir / WHEEL)
+        pin = wheel_dir / "wheel.sha256"
+        from verify_native_pkg import INTEL_RUNTIME_FILES
+        for relative in INTEL_RUNTIME_FILES - {f"bootstrap/intel-wheel/{WHEEL}", "bootstrap/intel-wheel/wheel.sha256"}:
+            item = self.runtime / relative
+            item.parent.mkdir(parents=True, exist_ok=True)
+            item.touch()
+        pin.write_bytes(f"{digest(wheel_dir / WHEEL)}  {WHEEL}\n".encode())
+        self.assertEqual(verify(self.expanded, "0.0.1", thin=True, arch="x86_64"), self.plugin.resolve())
+        pin.write_text("0"*64 + f"  {WHEEL}\n")
+        with self.assertRaisesRegex(AssertionError, "digest mismatch"):
+            verify(self.expanded, "0.0.1", thin=True, arch="x86_64")
+        pin.write_bytes(f"{digest(wheel_dir / WHEEL)}  {WHEEL}\n".encode())
+        (wheel_dir / "unapproved.whl").touch()
+        with self.assertRaisesRegex(AssertionError, "Unexpected Intel runtime"):
+            verify(self.expanded, "0.0.1", thin=True, arch="x86_64")
+        with self.assertRaises(AssertionError):
+            verify(self.expanded, "0.0.1", arch="x86_64")
+
     def test_matches_home_relative_obs_plugin(self):
         self.assertEqual(verify(self.expanded, "0.0.1"), self.plugin.resolve())
 

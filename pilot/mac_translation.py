@@ -1,5 +1,8 @@
 """Offline translation routing for the macOS speech worker."""
 
+from mac_argos import admissible_translation
+
+
 def translate(engine, source, decode, argos, rejected):
     """Return source and translation, or None for empty/rejected speech."""
     original, source_probability = decode(False)
@@ -11,6 +14,8 @@ def translate(engine, source, decode, argos, rejected):
         if argos is None:
             raise RuntimeError("Argos model is not installed")
         translated = argos(original)
+        if not admissible_translation(original, translated):
+            return None
         # Argos receives verified transcript text; use source confidence for filtering.
         probability = source_probability
     elif engine == "whisper":

@@ -69,6 +69,8 @@ def validate_and_acknowledge(packet, engine, acknowledgement):
 def exercise(exe, pkg_plugin, scratch, voice, weights, *, mode="bundled", argos=False):
     import numpy as np
     import qrcode
+    import platform
+    intel = platform.machine() == "x86_64"
     root = scratch / "isolated-home"
     state = root / "Library/Application Support/OBS LAN Interpreter"
     plugin = root / "Library/Application Support/obs-studio/plugins/" / pkg_plugin.name
@@ -87,9 +89,12 @@ def exercise(exe, pkg_plugin, scratch, voice, weights, *, mode="bundled", argos=
         subprocess.run(["/usr/bin/codesign", "--verify", "--strict", plugin], check=True, timeout=25)
         state.mkdir(mode=0o700)
         cache = state / "voice-ljspeech"
-        shutil.copytree(voice, cache)
-        (state/"models").mkdir(mode=0o700)
-        shutil.copy2(weights, state/"models/ggml-base.bin")
+        if not intel:
+            shutil.copytree(voice, cache)
+            (state/"models").mkdir(mode=0o700)
+            shutil.copy2(weights, state/"models/ggml-base.bin")
+        else:
+            assert mode == "thin-cold" and not cache.exists() and not (state/"models").exists()
         if mode == "thin-cold":
             assert not (state/"upstream-runtime").exists()
     previous = set(state.glob("native.*"))
@@ -123,7 +128,7 @@ def exercise(exe, pkg_plugin, scratch, voice, weights, *, mode="bundled", argos=
                 run = until("Filter did not start its owned native companion",
                             lambda: next((p.parent for p in state.glob("native.*/test-url")
                                           if p.parent not in previous), None),
-                            seconds=330 if mode == "thin-cold" else 45)
+                            seconds=(440 if intel else 330) if mode == "thin-cold" else 45)
                 if mode.startswith("thin-"):
                     assert json.loads((run/"runtime.json").read_text())["state"] == "ready"
                     python = Path((run/"bootstrap.receipt").read_text().strip()).resolve(strict=True)
@@ -144,34 +149,54 @@ def exercise(exe, pkg_plugin, scratch, voice, weights, *, mode="bundled", argos=
                 assert url.startswith(listening + "/?key=")
                 query = "?" + url.split("/?",1)[1]
 
+                model_phases = set()
                 def ready():
                     stage = json.loads((run/"radio.json").read_text())["state"]
                     if stage != "ready" or not (run/"ready").is_file():
                         return False
                     with opener.open(listening + "/model" + query, timeout=.6) as r:
                         state = json.load(r)
+                    model_phases.add(state.get("state"))
                     return state.get("state") == "ready" and state.get("active") == "base"
 
                 def check_packet(phase, engine="whisper"):
                     with opener.open(listening + "/stream" + ("" if phase == 1 else query), timeout=7) as stream:
                         assert stream.headers.get_content_type() == "text/event-stream"
+                        # Hosted x86_64 CPU Phase 1 already used 15.15 s end to end.
+                        # Allow the first Argos model load and translation on that runner;
+                        # leave the ordinary Apple Silicon and Whisper bounds unchanged.
+                        slow_intel_argos = intel and engine == "argos"
+                        if slow_intel_argos:
+                            (controls/"intel-argos-budget").touch()
+                        started = time.monotonic()
                         (controls/f"feed-{phase}").touch()
-                        deadline = time.monotonic() + 20
+                        budget = 75 if slow_intel_argos else 20
+                        deadline = started + budget
                         for line in stream:
                             if time.monotonic() > deadline:
-                                raise TimeoutError("No translated packet before deadline")
+                                raise TimeoutError(
+                                    f"No translated packet in {budget}s: phase={phase} "
+                                    f"expected={engine} feeder_done={(controls/f'fed-{phase}').exists()} "
+                                    f"owner_exit={owner.poll()}")
                             if not line.startswith(b"data: "):
                                 continue
                             packet = json.loads(line[6:])
                             size = validate_and_acknowledge(packet, engine, controls/f"packet-{phase}")
-                            print(f"Phase {phase}: decoded {engine} English PCM WAV "
-                                  f"({size} bytes)", flush=True)
+                            print(f"Phase {phase}: authenticated and decoded {engine} English PCM WAV "
+                                  f"({size} bytes, {time.monotonic()-started:.2f}s after feed requested)", flush=True)
                             return
                         raise AssertionError(
                             f"SSE closed without English packet: phase={phase} expected={engine} "
                             f"feeder_done={(controls/f'fed-{phase}').exists()} owner_exit={owner.poll()}")
 
-                until("Initial companion did not become healthy", ready)
+                until("Initial companion did not become healthy", ready,
+                      seconds=150 if intel and mode == "thin-cold" else 30)
+                if intel:
+                    assert (state/"voice-ljspeech"/"en_US-ljspeech-medium.onnx").is_file()
+                    assert (state/"models"/"ggml-base.bin").is_file()
+                    assert ("downloading" in model_phases) == (mode == "thin-cold"), model_phases
+                    print(f"{mode}: Intel Whisper model states verified ({sorted(p for p in model_phases if p)})",
+                          flush=True)
                 expected = io.BytesIO()
                 qrcode.make(url).save(expected, format="PNG")
                 before = (run/"qr.png").read_bytes()

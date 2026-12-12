@@ -24,6 +24,15 @@ class NativeWav(unittest.TestCase):
         self.assertEqual(value["codec"], "pcm-wav")
         self.assertEqual(base64.b64decode(value["audio"], validate=True), raw)
 
+    def test_overlong_is_distinct_from_missing_and_empty_pcm(self):
+        for raw, reason in ((b"", "missing-header"), (silence(0), "empty"),
+                            (silence(11), "duration"), (silence(11, 24000), "duration")):
+            with self.subTest(reason=reason), self.assertRaises(PcmWavLimitError) as failure:
+                wav_packet(raw)
+            self.assertEqual(failure.exception.reason, reason)
+            if reason == "duration":
+                self.assertEqual(failure.exception.seconds, 11.0)
+
     def test_exact_limit_and_no_truncation(self):
         raw = silence(10, 24_000)
         self.assertEqual(len(wav_packet(raw)["audio"]), 640060)
