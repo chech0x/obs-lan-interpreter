@@ -24,7 +24,26 @@ def publish_to(path):
                        bytes=count, total=total, detail=detail)
         temp = path_obj.with_suffix(".tmp")
         temp.write_text(json.dumps(payload), encoding="utf-8")
-        os.replace(temp, path_obj)
+        try:
+            # Windows readers may temporarily deny delete/rename (including
+            # status polls and runtime scanners). Leave the last complete
+            # status visible and never kill the model worker over contention.
+            for attempt in range(9):
+                try:
+                    os.replace(temp, path_obj)
+                    return
+                except PermissionError as error:
+                    if getattr(error, "winerror", None) not in (5, 32, 33):
+                        raise
+                    if attempt == 8:
+                        return
+                    time.sleep(min(.10, .02 * (attempt + 1)))
+        finally:
+            try:
+                temp.unlink(missing_ok=True)
+            except PermissionError:
+                # A scanner may briefly own the temporary file as well.
+                pass
     return publish
 
 

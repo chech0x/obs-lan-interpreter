@@ -73,6 +73,10 @@ int main(int argc,char **argv){
     if (model_override) obs_data_set_string(defaults,"whisper_model",model_override);
     const char *engine_override=getenv("OBS_LAN_FIXTURE_ENGINE");
     if (engine_override) obs_data_set_string(defaults,"translation_engine",engine_override);
+#if defined(_WIN32) && defined(OBS_LAN_FIXTURE_STAGED_FEED)
+    if (getenv("OBS_LAN_FIXTURE_REQUIRE_KEY"))
+        obs_data_set_string(defaults, "fixed_lan_access", "key");
+#endif
     obs_source_t *filter=obs_source_create("lan_interpreter_capture","Capture",defaults,NULL);
     obs_data_release(defaults);
     if(!src||!filter)return 4;

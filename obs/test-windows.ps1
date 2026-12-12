@@ -2,10 +2,12 @@ param(
     [string]$ObsRoot = (Join-Path $env:ProgramFiles 'obs-studio'),
     [string]$PackageVersion = '',
     [switch]$NativeFixture,
-    [switch]$NativeThin
+    [switch]$NativeThin,
+    [switch]$BuildStagedFeeder
 )
 
 $ErrorActionPreference = 'Stop'
+if ($BuildStagedFeeder -and !$NativeThin) { throw 'External feeder requires the normal thin build' }
 if (($NativeFixture -or $NativeThin) -and $PackageVersion) { throw 'Native test or private thin builds do not use the release packaging path' }
 if ($NativeFixture -and $NativeThin) { throw 'Select one native build mode' }
 $project = Split-Path -Parent $PSScriptRoot
@@ -97,10 +99,10 @@ try {
     if ($captureExit -ne 0) { exit $captureExit }
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-    if ($NativeFixture) {
+    }
+    if ($NativeFixture -or $BuildStagedFeeder) {
         & cl.exe /nologo /std:c11 /MD /O2 /DOBS_LAN_FIXTURE_STAGED_FEED=1 $inc $local (Join-Path $project 'pilot\feed-obs.c') obs-import.lib /link /OUT:feed-native.exe
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    }
     }
     if ($NativeFixture -or $NativeThin) {
         $ownerFlags = @()
