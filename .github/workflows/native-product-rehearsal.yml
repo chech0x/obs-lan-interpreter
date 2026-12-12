@@ -76,6 +76,18 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo build --locked --offline --release --bin pilot
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # The host-side regression imports the model downloader, not the packaged Python.
+          $record = @(Get-Content -LiteralPath pilot/ci_bootstrap/windows-x64-wav-runtime.lock |
+            Where-Object { $_ -cmatch '^[0-9a-f]{64} certifi-[0-9.]+-py3-none-any\.whl ' })
+          if ($record.Count -ne 1) { throw 'Expected exactly one pinned certifi wheel' }
+          $digest, $name, $url = $record[0] -split ' '
+          if ($url -cnotmatch ('^https://files\.pythonhosted\.org/packages/[0-9a-f/]+/' + [regex]::Escape($name) + '$')) {
+            throw 'Unexpected certifi wheel origin'
+          }
+          $requirements = Join-Path $env:RUNNER_TEMP 'host-model-state-requirements.txt'
+          "certifi @ $url --hash=sha256:$digest" | Set-Content -LiteralPath $requirements -Encoding ascii
+          python -m pip --isolated --disable-pip-version-check install --no-index --no-deps --require-hashes -r $requirements
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B pilot/test_model_state_sharing.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./obs/rehearse-windows.ps1 -ObsRoot $env:OBS_HOST_DIR -Work (Join-Path $env:RUNNER_TEMP 'product') -FullProduct
