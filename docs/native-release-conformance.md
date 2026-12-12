@@ -38,3 +38,34 @@ expects cleanup of both private session controls and listener ports. Its warm ru
 uses invalid HTTP(S) proxies and a cache size/mtime check, not an OS firewall or
 physical network disconnect. Never rerun against a used cache directory when
 claiming a cold test. No test feed/fixture flags end up inside the installer.
+
+### Recorded Windows native result
+
+Product/test commit `bbce17e52d040323e28ed9537c045799c859ead0` ran from a new,
+short OS LocalAppData subdirectory. Cold ran against upstream with no seeded
+runtime, voice, Whisper or Argos; warm ran with no working upstream proxy and
+the same cache fingerprints.
+
+| Session | Whisper English PCM WAV | Argos English PCM WAV |
+| --- | ---: | ---: |
+| Cold | 127,532 bytes | 112,172 bytes |
+| Offline-proxy warm | 131,628 bytes | 117,804 bytes |
+
+Both phases used the tracked synthetic Spanish fixture, compared all original
+PCM blocks, retained the same listen URL and QR while switching engines, and
+left no session QR, link or ready marker and no bound listener ports after OBS
+shutdown. This exact test did not force a watchdog replacement and did not
+exercise the OBS desktop dock; those claims need separate evidence.
+
+- `obs-lan-interpreter-windows-x64-private.zip` (459,250 B):
+  `a66d8e29df59c9c059957db72003e7f852b2d929181e087fd2efaf91393f38d6`
+- `obs-lan-interpreter-windows-x64-private-source.tar.gz` (13,393,467 B):
+  `1ab658ebddc30c41f4a47833b66226995de2f73a09cf8b9bba0721fae7230ac9`
+
+The comparison uses the adjacent per-file `.sha256` sidecars. The earlier
+product tree encountered a real sharing race when replacing `model.json`:
+a reader could keep the JSON open and a model thread could fail with WinError 5.
+The native regression holds the destination open to reproduce that failure
+before the fix. An unnecessarily deep lab path also failed relocation in ONNX,
+so the procedure uses a deliberately short local test path; no system policy
+or permanent path setting was changed.
