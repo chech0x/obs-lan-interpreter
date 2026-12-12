@@ -10,11 +10,12 @@ from mac_argos import ArgosTextTranslator
 
 
 class ArgosAdmission(unittest.TestCase):
-    def test_default_precision_is_only_full_on_intel_macos(self):
+    def test_default_precision_is_full_on_intel_macos_and_windows_x64(self):
         from mac_argos import default_compute_type
         self.assertEqual(default_compute_type("Darwin", "x86_64"), "float32")
         self.assertEqual(default_compute_type("Darwin", "arm64"), "int8")
-        self.assertEqual(default_compute_type("Windows", "AMD64"), "int8")
+        self.assertEqual(default_compute_type("Windows", "AMD64"), "float32")
+        self.assertEqual(default_compute_type("Windows", "x86_64"), "float32")
         self.assertEqual(default_compute_type("Linux", "x86_64"), "int8")
 
     def test_silent_failure_never_becomes_speech(self):
@@ -36,6 +37,36 @@ class TranslationTests(unittest.TestCase):
         translator.translate_sentence = synthetic
         self.assertEqual(translator("Buenos dias, familia. Esto es una prueba."),
                          "Good morning, family. This is a test.")
+
+    def test_invalid_argos_output_gets_one_bounded_retry_without_changing_engine(self):
+        from types import SimpleNamespace
+        calls = []
+        translator = ArgosTextTranslator.__new__(ArgosTextTranslator)
+        translator.prefix = ""
+        translator.normalizer = SimpleNamespace(normalize=lambda text: text)
+        translator.tokenizer = SimpleNamespace(tokenize=str.split)
+        translator.detokenizer = SimpleNamespace(detokenize=" ".join)
+        translator.bpe = SimpleNamespace(segment_tokens=lambda words: words)
+        def decode(batch, **kwargs):
+            calls.append(kwargs)
+            output = ["mainstream"] * 160 if len(calls) == 1 else ["Good", "morning", "family."]
+            return [SimpleNamespace(hypotheses=[output])]
+        translator.translator = SimpleNamespace(translate_batch=decode)
+        self.assertEqual(translator.translate_sentence("Buenos dias familia."), "Good morning family.")
+        self.assertEqual([call["beam_size"] for call in calls], [2, 1])
+        self.assertTrue(all(call["max_decoding_length"] <= 32 for call in calls))
+        self.assertTrue(all(call["no_repeat_ngram_size"] >= 3 for call in calls))
+        def always_invalid(batch, **kwargs):
+            calls.append(kwargs)
+            return [SimpleNamespace(hypotheses=[["mainstream"] * 160])]
+        translator.translator.translate_batch = always_invalid
+        self.assertEqual(translator.translate_sentence("Buenos dias familia."), "")
+        self.assertEqual(len(calls), 4)
+
+    def test_does_not_publish_a_partial_translation_when_one_sentence_fails(self):
+        translator = ArgosTextTranslator.__new__(ArgosTextTranslator)
+        translator.translate_sentence = lambda s: "Good morning." if s == "Buenos dias." else ""
+        self.assertEqual(translator("Buenos dias. Estamos probando."), "")
 
     def test_argos_only_decodes_source_once(self):
         calls = []

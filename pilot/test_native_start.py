@@ -76,5 +76,19 @@ class NativeCompanionTests(unittest.TestCase):
             self.assertEqual(json.loads((root / "radio.json").read_text())["state"], "unavailable")
 
 
+class CPUBackendTests(unittest.TestCase):
+    def test_apple_cpu_worker_prevents_metal_device_initialization(self):
+        from settings_contract import configure_cpu_whisper
+        env = {"GGML_METAL_DEVICES": "1", "unrelated": "keep"}
+        configure_cpu_whisper("darwin", env)
+        self.assertEqual(env, {"GGML_METAL_DEVICES": "0", "unrelated": "keep"})
+
+    def test_windows_worker_does_not_change_metal_settings(self):
+        from settings_contract import configure_cpu_whisper
+        env = {}
+        configure_cpu_whisper("win32", env)
+        self.assertEqual(env, {})
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -233,6 +233,9 @@ def exercise(exe, pkg_plugin, scratch, voice, weights, *, mode="bundled", argos=
 
                 until("Initial companion did not become healthy", ready,
                       seconds=150 if intel and mode == "thin-cold" else 30)
+                if not intel:
+                    assert "ggml_metal_library_init:" not in (run/"pilot.log").read_text(errors="replace"), (
+                        "The native CPU worker initialized a Metal shader library")
                 if intel:
                     assert (state/"voice-ljspeech"/"en_US-ljspeech-medium.onnx").is_file()
                     assert (state/"models"/"ggml-base.bin").is_file()

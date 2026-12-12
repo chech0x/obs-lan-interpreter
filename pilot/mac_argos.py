@@ -18,10 +18,10 @@ def admissible_translation(source, target):
 
 
 def default_compute_type(system, machine):
-    # Exact native Intel oracle 48901031524 showed repetitive continuations
-    # with int8, while float32/AVX2 preserved the sentence. Other OS/CPUs keep
-    # their existing, verified inference path.
-    return "float32" if (system, machine) == ("Darwin", "x86_64") else "int8"
+    # The pinned model produced repetitive int8 output on hosted Intel macOS
+    # and Windows x64. Leave native Apple Silicon's verified precision alone.
+    x64 = machine.casefold() in {"x86_64", "amd64"}
+    return "float32" if x64 and system in {"Windows", "Darwin"} else "int8"
 
 
 class ArgosTextTranslator:
@@ -48,14 +48,29 @@ class ArgosTextTranslator:
         if not isinstance(text, str) or not 0 < len(text) <= 2000:
             raise ValueError("Invalid Argos source text")
         sentences = re.split(r"(?<=[.!?\u2026])\s+(?=[A-Z\u00c1\u00c9\u00cd\u00d3\u00da\u00dc\u00d1\u00bf\u00a1])", text)
-        return " ".join(self.translate_sentence(sentence) for sentence in sentences)
+        rendered = []
+        for sentence in sentences:
+            translated = self.translate_sentence(sentence)
+            if not translated:
+                return ""
+            rendered.append(translated)
+        return " ".join(rendered)
 
     def translate_sentence(self, text):
         tokens = self.bpe.segment_tokens(self.tokenizer.tokenize(self.normalizer.normalize(text)))
-        result = self.translator.translate_batch(
-            [tokens], target_prefix=[[self.prefix]] if self.prefix else None,
-            beam_size=2, replace_unknowns=True, max_decoding_length=160,
-        )[0].hypotheses[0]
-        if self.prefix and result and result[0] == self.prefix:
-            result = result[1:]
-        return self.detokenizer.detokenize(" ".join(result).replace("@@ ", "").split())
+        if not tokens:
+            return ""
+        length_limit = min(160, max(32, 3 * len(tokens) + 12))
+        for beam, no_repeat, penalty in ((2, 4, 1.0), (1, 3, 1.15)):
+            result = self.translator.translate_batch(
+                [tokens], target_prefix=[[self.prefix]] if self.prefix else None,
+                beam_size=beam, replace_unknowns=True, max_decoding_length=length_limit,
+                no_repeat_ngram_size=no_repeat, repetition_penalty=penalty,
+            )[0].hypotheses[0]
+            if self.prefix and result and result[0] == self.prefix:
+                result = result[1:]
+            translated = self.detokenizer.detokenize(" ".join(result).replace("@@ ", "").split())
+            if admissible_translation(text, translated):
+                return translated
+        # Never feed invalid fragments to Piper or silently substitute Whisper.
+        return ""

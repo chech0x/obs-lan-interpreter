@@ -11,12 +11,15 @@ import sys
 import wave
 from pathlib import Path
 
+from settings_contract import configure_cpu_whisper, model_selection, settings
+
+configure_cpu_whisper(sys.platform, os.environ)
+
 import numpy as np
 from piper_tts import PiperVoice
 from pywhispercpp.model import Model
 
 from worker import read_exact
-from settings_contract import model_selection, settings
 from mac_assets import FILES, fetch_one
 from mac_model_state import Coordinator, publish_to
 from mac_translation import translate

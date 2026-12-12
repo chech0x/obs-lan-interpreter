@@ -45,6 +45,14 @@ def settings(path, default_hint, spanish=False, models=DEFAULT_MODELS, *, defaul
     return config
 
 
+def configure_cpu_whisper(platform_name, environment):
+    """Set this before importing the native CPU-only worker's Whisper binding."""
+    if platform_name == "darwin":
+        # The pinned ggml registry enumerates Metal devices even with
+        # use_gpu=False. With zero devices it never compiles Metal shaders.
+        environment["GGML_METAL_DEVICES"] = "0"
+
+
 def model_selection(path, models, default_model):
     """The loader reuses its declared default when the UI entry is absent or invalid."""
     if default_model not in models:
