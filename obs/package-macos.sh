@@ -304,6 +304,21 @@ if [[ "$native_pkg_smoke" == 1 ]]; then
     if [[ "$thin_receipt" == 1 ]]; then
         "$driver" -E -s -B pilot/thin_handoff.py verify "$work" "$extracted_resources" --pkg "$out"
     fi
+    if [[ -n "${OBS_LAN_CI_HANDOFF_CERT_B64:-}" ]]; then
+        [[ "$thin_pkg" == 1 && "$thin_receipt" == 1 &&
+           "${OBS_LAN_CI_NATIVE_THIN_ARGOS:-0}" == 1 &&
+           "${GITHUB_REF:-}" == "refs/heads/test/interpreter-apple-dock-smoke" ]]
+        cert="$work/handoff-public.crt"
+        printf '%s' "$OBS_LAN_CI_HANDOFF_CERT_B64" | base64 -D > "$cert"
+        openssl_bin="$(brew --prefix openssl@3)/bin/openssl"
+        "$openssl_bin" x509 -in "$cert" -noout -checkend 0
+        files=(native-private.pkg native-private.pkg.sha256 obs-lan-interpreter-arm64-test-source.tar.gz obs-lan-interpreter-arm64-test-source.tar.gz.sha256)
+        (cd "$work" && shasum -a 256 -c -- "${files[1]}" "${files[3]}")
+        tar -C "$work" -cf - "${files[@]}" |
+            "$openssl_bin" cms -encrypt -aes-256-gcm -binary -outform DER -recip "$cert" \
+              -out "${RUNNER_TEMP:?}/obs-interpreter-m2-test.cms"
+        echo 'Verified package and corresponding sources encrypted to the one-time recipient.'
+    fi
     echo 'Private ARM64 PKG expanded, home-relative plugin loaded, and relocated runtime passed.'
     exit 0  # No release output, signing, notarizing, checksum publishing, or installation.
 fi

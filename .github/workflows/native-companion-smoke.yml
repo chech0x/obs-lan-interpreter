@@ -53,6 +53,7 @@ jobs:
       OBS_LAN_CI_NATIVE_THIN_ONLY: '1'
       OBS_LAN_CI_NATIVE_THIN_ARGOS: ${{ (inputs.with_thin_argos || (github.event_name == 'push' && github.ref == 'refs/heads/test/interpreter-apple-dock-smoke')) && '1' || '0' }}
       OBS_LAN_CI_THIN_SOURCE_RECEIPT: '1'
+      OBS_LAN_CI_HANDOFF_CERT_B64: ${{ github.event_name == 'push' && github.ref == 'refs/heads/test/interpreter-apple-dock-smoke' && 'LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUVSekNDQXErZ0F3SUJBZ0lVZHdMWDg4L3U1aEtFYmZuM2hrWDdIdzhBU05Fd0RRWUpLb1pJaHZjTkFRRUwKQlFBd016RXhNQzhHQTFVRUF3d29UMEpUSUV4QlRpQkpiblJsY25CeVpYUmxjaUJCY0hCc1pTQnpaV0ZzWldRZwphR0Z1Wkc5bVpqQWVGdzB5TmpFeU1USXdNREEyTkROYUZ3MHlOakV5TVRNd01EQTJORE5hTURNeE1UQXZCZ05WCkJBTU1LRTlDVXlCTVFVNGdTVzUwWlhKd2NtVjBaWElnUVhCd2JHVWdjMlZoYkdWa0lHaGhibVJ2Wm1Zd2dnR2kKTUEwR0NTcUdTSWIzRFFFQkFRVUFBNElCandBd2dnR0tBb0lCZ1FDZnBZaXozaWxXVDBJM3phOXVOTWl0V2puVQpIRmxIQVNTL0lqRDJlL05wQWxKWHF4dUtlajl1T1E5aXF1bGJ0WTVqdUZydDJVekpqM1N2VXByUE1ILzVPdUFsCnlGUnpBVFlaUVhGVGRLcG1oLzI1dnRtaHVWYTdTbGJHKzVuNkRkeFFTWmx1c3Njc3IraTA5NGFNN2NoRTQwWnEKVUJFUzRpT1V3MWtpYStHUlR4Sy9wYVgzak9YRFdGRlpIeUlOei9icW5iQlNUcUxnclN0R1A2dERIUlhUM1FMcAp3ZExXVVgxc3dRcTFPM0MzQXd4UzhpTEpaSU82K2c5azhCV0RlbTdLYmtSazdIWk5HMExPVUhkTXhHVmc2NGZ5CnJiUllpbGs1Ny9Sck1BVlZwdkZ4TVZVVXA5aUJGMFRwZWcyL2haM1RoVGVsbVMyTkpXbm9oUTNBNXB2WXVqMFUKVGZveisyeWwxV3VwYUJCeFRVdzhCMnhQTjFqZ1lPQUo5dmUrN1lENUNVZ2Y4cnhiODZPTG4wYnRDZVBCd251VApyeXRmaHJsSTJOK2RDTUZVc1I5dUEzcnBMdkR2dFd2YVJxei8zRkJ1L2pJUldmZDhHQ0N0RGtBNldVcXNzSGNmCjJSZ0s4cXhBWFZBdXNwUFdYcmlhOHgzWFlGUVZJOVl3NHpxU09hVUNBd0VBQWFOVE1GRXdIUVlEVlIwT0JCWUUKRklCZi9DSjBVc2d6SW1qUHNrYU1haFlHbW45a01COEdBMVVkSXdRWU1CYUFGSUJmL0NKMFVzZ3pJbWpQc2thTQphaFlHbW45a01BOEdBMVVkRXdFQi93UUZNQU1CQWY4d0RRWUpLb1pJaHZjTkFRRUxCUUFEZ2dHQkFJUnlPSmdjClBmbm51QzhYSEc4NFFzUjliZlpxWndYMTNsQXJVTDJMY0cycFhUWHMyRUhxZ0pXeXpiVnNvN0V3NzlqVHlROEUKakRjOFVGZms0b3NSUllGWGZ4SEJhUlgxR3p1RFRDTkNIMDN4RkFYdUNyQnFSaHE1RldrTmxscVhVUkFGWjVDbAp6UXU0eC9pOHQ3MXplak4rb2lZeHFKSEFKWkRidm9GaVAvZ1A2ZGJFQ2ZhRFJxVzZPSTJaL1djcUNoSXJVQm9YCndwNVNqMlhtczB1cXkrS2FabVJDTVJSNFNLZS9ZRXpkUnh5VEt1VjRhM281Mmc3Wnh5ek5xSDY5MnAxLzNCR3MKQktSTmVaSzBzeDhEd2hxTUhPRVNsSmEyc2wvcXI3YWVlMzdlYzR0WGJ4dU90cTUzUXI1WVhzU3M5RmxNQ1U4RQpudkRYaVdBeWtyY3Y4RUFSSUNUU3BLem45cTFCRndxTnhuWUtjb3ZTdXJRcXoxZitCeGpleGRBUWZyVXpzU3g3ClFXcmdCaFlDYk9oRHY3bm1KNGc3dkRDNGtHZjVsUXpVTnJsZ3FZSG1Gc2FXaWI5cEoxRDFLTUMxaStIQzlqSXUKUFNWaitWbkNEYVc5dzl2OWxta3loK1NUSU5lTzdvc3FPUVBZL0k0Q0ZsY3B0SlNBQ3ZrTXVaSm5wdz09Ci0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS0K' || '' }}
       RUSTUP_TOOLCHAIN: '1.100.1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -63,4 +64,12 @@ jobs:
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rust-src
           bash pilot/check-native-ci.sh
-      # No artifact upload or publishing.
+      - name: Transfer only the encrypted Apple Silicon handoff
+        if: github.event_name == 'push' && github.ref == 'refs/heads/test/interpreter-apple-dock-smoke'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: obs-interpreter-m2-test-encrypted
+          path: ${{ runner.temp }}/obs-interpreter-m2-test.cms
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0
