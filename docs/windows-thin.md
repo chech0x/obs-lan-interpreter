@@ -30,8 +30,11 @@ no forman parte del ZIP y conservan sus licencias.
 ## Panel de radio
 En OBS 33 para Windows abre **Paneles → OBS LAN Interpreter**. Arrastra la
 barra del panel fuera de OBS para dejarlo flotando o vuelve a acoplarlo.
-Muestra el estado de la radio y el modelo confirmado de Whisper. El QR y
-el enlace privado por IP aparecen solo cuando la radio está disponible.
+Muestra el estado de la radio y el modelo confirmado de Whisper. El QR y el enlace principal usan
+el nombre `.local` del equipo, anunciado por el propio runtime mediante mDNS.
+En la misma red, si el cliente bloquea multicast o no resuelve ese nombre,
+copia el enlace de respaldo por IP del panel. Ambos usan el mismo puerto
+y la misma clave en modo privado. No hace falta instalar Bonjour.
 El panel no activa por sí solo el micrófono ni modifica la salida de OBS:
 añade el filtro LAN Interpreter a la fuente que quieras traducir.
 

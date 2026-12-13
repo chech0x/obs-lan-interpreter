@@ -6,6 +6,7 @@
 #include <QTemporaryDir>
 #include <QDockWidget>
 #include <QMainWindow>
+#include <QLineEdit>
 #include <QPointer>
 #include <QPushButton>
 #include <cstdio>
@@ -52,7 +53,10 @@ int main(int argc,char **argv) {
     QPointer<QDockWidget> dock=window.findChild<QDockWidget*>("obs_lan_interpreter_radio");
     if (!dock || !dock->widget()) return 5;
     auto *copy=dock->findChild<QPushButton*>("listen-copy");
-    if (!copy || copy->isEnabled()) return 6;
+    auto *primary=dock->findChild<QLineEdit*>("listen-link");
+    auto *fallback=dock->findChild<QLineEdit*>("listen-ip");
+    if (!copy || copy->isEnabled() || !primary || !fallback || fallback==primary) return 6;
+    if (!fallback->isReadOnly() || fallback->isHidden()) return 14;
     window.show(); dock->setFloating(true); dock->show(); QCoreApplication::processEvents();
     if (!dock->isWindow() || !dock->isVisible() || !dock->isFloating()) return 7;
     auto *pin=dock->findChild<QCheckBox*>("listen-topmost");

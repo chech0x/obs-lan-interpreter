@@ -44,7 +44,7 @@ QJsonObject state(const QDir &dir, const QString &name)
     return QJsonDocument::fromJson(readBounded(dir,name,4096)).object();
 }
 
-QString validatedLink(const QByteArray &data)
+QString validatedIpLink(const QByteArray &data)
 {
     const auto text=QString::fromLatin1(data).trimmed();
     static const QRegularExpression pattern(
@@ -61,6 +61,17 @@ QString validatedLink(const QByteArray &data)
         (oct[0]==192 && oct[1]==168))) return {};
     int port=match.captured(5).toInt();
     return port>=1 && port<=65535 && QUrl(text).isValid() ? text : QString();
+}
+
+QString validatedLink(const QByteArray &data)
+{
+    const auto text=QString::fromLatin1(data).trimmed();
+    static const QRegularExpression local(
+        R"(^http://[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.local:([0-9]{1,5})/\?key=[0-9a-f]{32}$)");
+    const auto match=local.match(text);
+    if (!match.hasMatch()) return validatedIpLink(data);
+    const int port=match.captured(1).toInt();
+    return port>=1 && port<=65535 ? text : QString();
 }
 
 bool publicRadio(const QDir &directory)
@@ -83,7 +94,7 @@ QString modelName(const QString &active)
 
 class InterpreterDock : public QWidget {
     QLabel *radio, *model, *acceleration, *translator, *silero, *qr, *feedback;
-    QLineEdit *link;
+    QLineEdit *link, *fallback;
     QPushButton *copy;
     QCheckBox *pin;
     QTimer timer;
@@ -141,13 +152,18 @@ public:
         feedback=new QLabel;
         feedback->setObjectName(QStringLiteral("listen-feedback"));
         feedback->setWordWrap(true);
-        auto *hint=new QLabel(QStringLiteral("Escanea el QR desde la misma red Wi-Fi."));
+        auto *hint=new QLabel(QStringLiteral("Si .local no abre, usa el respaldo por IP."));
         hint->setObjectName(QStringLiteral("listen-hint"));hint->setWordWrap(true);
         link=new QLineEdit;
         link->setObjectName(QStringLiteral("listen-link"));
-        link->setAccessibleName(QStringLiteral("Enlace de escucha por IP"));
+        link->setAccessibleName(QStringLiteral("Enlace principal de escucha"));
         link->setAlignment(Qt::AlignCenter);
         link->setReadOnly(true);
+        fallback=new QLineEdit;
+        fallback->setObjectName(QStringLiteral("listen-ip"));
+        fallback->setAccessibleName(QStringLiteral("Enlace de respaldo por IP"));
+        fallback->setAlignment(Qt::AlignCenter);
+        fallback->setReadOnly(true);
         copy=new QPushButton(QStringLiteral("Copiar enlace de escucha"));
         copy->setObjectName(QStringLiteral("listen-copy"));
         copy->setMinimumHeight(33);
@@ -162,7 +178,8 @@ public:
         layout->addWidget(acceleration);layout->addWidget(translator);layout->addWidget(silero);
         layout->addSpacing(7);
         layout->addWidget(qr,0,Qt::AlignHCenter);layout->addWidget(link);
-        layout->addWidget(hint);layout->addWidget(feedback);layout->addWidget(copy);layout->addWidget(pin);
+        layout->addWidget(copy);layout->addWidget(hint);layout->addWidget(fallback);
+        layout->addWidget(feedback);layout->addWidget(pin);
         layout->addStretch();
         QObject::connect(pin,&QCheckBox::toggled,this,[this](bool enabled){
             QSettings prefs(QSettings::IniFormat,QSettings::UserScope,"OBS LAN Interpreter","Radio Dock");
@@ -235,6 +252,9 @@ public:
         const bool publicLink=publicRadio(dir);
         QString nextLink=phase=="ready" ? validatedLink(readBounded(dir,"listen-url",512)) : QString();
         if (publicLink && !nextLink.isEmpty()) nextLink.truncate(nextLink.indexOf('?'));
+        QString ipLink=phase=="ready" ? validatedIpLink(readBounded(dir,"listen-ip",512)) : QString();
+        if (publicLink && !ipLink.isEmpty()) ipLink.truncate(ipLink.indexOf('?'));
+        if (ipLink!=fallback->text()) fallback->setText(ipLink);
         if (nextLink != currentLink) {
             currentLink=nextLink;
             link->setText(currentLink);

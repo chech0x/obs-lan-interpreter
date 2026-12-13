@@ -53,10 +53,11 @@ int main(int argc, char **argv)
     main.addDockWidget(Qt::RightDockWidgetArea, &dock);
     auto *copy = panel->findChild<QPushButton*>("listen-copy");
     auto *link = panel->findChild<QLineEdit*>("listen-link");
+    auto *fallback = panel->findChild<QLineEdit*>("listen-ip");
     auto *qr = panel->findChild<QLabel*>("listen-qr");
     auto *model = panel->findChild<QLabel*>("listen-model");
     auto *status = panel->findChild<QLabel*>("listen-status");
-    if (!copy || !link || !qr || !model || !status || copy->isEnabled() || !link->text().isEmpty()) return 2;
+    if (!copy || !link || !fallback || !qr || !model || !status || copy->isEnabled() || !link->text().isEmpty()) return 2;
     lan_windows_refresh_dock(panel);
     if (!status->text().contains("inactiva", Qt::CaseInsensitive)) return 4;
     radio_dir = QDir::toNativeSeparators(work.path()).toStdWString();
@@ -68,12 +69,15 @@ int main(int argc, char **argv)
     put(work.filePath("worker-status.json"), R"({"engine":"argos","silero":"active"})");
     put(work.filePath("settings.json"), R"({"fixed_lan_access":"key","translation_engine":"argos","experimental_silero":true})");
     put(work.filePath("radio.json"), R"({"state":"ready"})");
-    put(work.filePath("listen-url"), "http://192.168.1.8:8765/?key=0123456789abcdef0123456789abcdef\n");
+    put(work.filePath("listen-ip"), "http://192.168.1.8:8765/?key=0123456789abcdef0123456789abcdef\n");
+    put(work.filePath("listen-url"), "http://fixture.local:8765/?key=0123456789abcdef0123456789abcdef\n");
     QImage bitmap(20,20,QImage::Format_RGB32);
     bitmap.fill(Qt::black);
     if (!bitmap.save(work.filePath("qr.png"))) return 5;
     lan_windows_refresh_dock(panel);
     if (!copy->isEnabled() || link->text().isEmpty() || qr->pixmap().isNull() || !model->text().contains("Base")) return 6;
+    if (link->text()!="http://fixture.local:8765/?key=0123456789abcdef0123456789abcdef" ||
+        fallback->text()!="http://192.168.1.8:8765/?key=0123456789abcdef0123456789abcdef") return 29;
     if (!accel->text().contains("activa") || !engine->accessibleName().startsWith("Argos") ||
         !noise->accessibleName().endsWith("activo")) return 27;
     put(work.filePath("model.json"), R"({"state":"downloading","model":"small","active":"base","backend":"cpu"})");
@@ -89,10 +93,10 @@ int main(int argc, char **argv)
     publicBitmap.fill(Qt::white);
     if (!publicBitmap.save(work.filePath("qr-public.png"))) return 12;
     lan_windows_refresh_dock(panel);
-    if (link->text()!="http://192.168.1.8:8765/" || qr->pixmap().isNull() ||
+    if (link->text()!="http://fixture.local:8765/" || fallback->text()!="http://192.168.1.8:8765/" || qr->pixmap().isNull() ||
         qr->pixmap().toImage().pixelColor(0,0)!=QColor(Qt::white)) return 13;
     copy->click();
-    if (QApplication::clipboard()->text()!="http://192.168.1.8:8765/") return 14;
+    if (QApplication::clipboard()->text()!="http://fixture.local:8765/") return 14;
     put(work.filePath("settings.json"), R"({"fixed_lan_access":"overlays"})");
     lan_windows_refresh_dock(panel);
     if (!link->text().contains("?key=") || qr->pixmap().isNull() ||

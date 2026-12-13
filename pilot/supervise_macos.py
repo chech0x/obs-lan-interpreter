@@ -99,7 +99,7 @@ class ProbePolicy:
 
 
 def run(directory, host, ip, key, argos, pilot, python, worker, models, voice,
-        owner_gone, launch, check, stop, write_qr, show_qr, delay, *, policy=ProbePolicy(), argos_dynamic=False, pcm_wav=False, external_links=None, pcm_port=None, announce=True, panel_links=True):
+        owner_gone, launch, check, stop, write_qr, show_qr, delay, *, policy=ProbePolicy(), argos_dynamic=False, pcm_wav=False, external_links=None, pcm_port=None, announce=True, panel_links=True, register_service=None):
     links = external_links or urls(ip, host, PORT, key)
     env = configuration(directory, key, argos)
     if pcm_port is not None:
@@ -110,7 +110,7 @@ def run(directory, host, ip, key, argos, pilot, python, worker, models, voice,
         env["OBS_LAN_MAC_ARGOS_READY"] = str(directory / "argos-ready")
     args = [pilot, f"{ip}:{links.port}", python, worker,
             "--models", models, "--voice", voice]
-    radio = bonjour = None
+    radio = unregister = None
     session_established = False
     ready = directory / "ready"
     attempts = 0
@@ -158,8 +158,12 @@ def run(directory, host, ip, key, argos, pilot, python, worker, models, voice,
             if responsive:
                 if not session_established:
                     if announce:
-                        bonjour = launch([DNS, "-R", "OBS LAN Interpreter", "_http._tcp", "local",
-                                          str(links.port), "path=/"], {}, "bonjour.log")
+                        if register_service is None:
+                            bonjour = launch([DNS, "-R", "OBS LAN Interpreter", "_http._tcp", "local",
+                                              str(links.port), "path=/"], {}, "bonjour.log")
+                            unregister = lambda: stop(bonjour)
+                        else:
+                            unregister = register_service()
                     listener = links.local if announce else links.ip
                     write_qr(listener, directory / "qr.png")
                     if panel_links:
@@ -205,8 +209,8 @@ def run(directory, host, ip, key, argos, pilot, python, worker, models, voice,
         pass
     finally:
         try:
-            if bonjour is not None:
-                stop(bonjour)
+            if unregister is not None:
+                unregister()
         finally:
             try:
                 retire()
