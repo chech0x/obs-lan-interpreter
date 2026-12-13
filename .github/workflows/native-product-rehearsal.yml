@@ -132,8 +132,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { Write-Output "::error::powershell.exe exited $LASTEXITCODE"; exit $LASTEXITCODE }
           python -B pilot/test_model_state_sharing.py
           if ($LASTEXITCODE -ne 0) { Write-Output "::error::python exited $LASTEXITCODE"; exit $LASTEXITCODE }
-          ./obs/rehearse-windows.ps1 -ObsRoot $env:OBS_HOST_DIR -Work (Join-Path $env:RUNNER_TEMP 'product') -FullProduct
-          if ($LASTEXITCODE -ne 0) { Write-Output "::error::./obs/rehearse-windows.ps1 exited $LASTEXITCODE"; exit $LASTEXITCODE }
+          $log = Join-Path $env:RUNNER_TEMP 'windows-package.log'
+          pwsh -NoProfile -File ./obs/rehearse-windows.ps1 -ObsRoot $env:OBS_HOST_DIR -Work (Join-Path $env:RUNNER_TEMP 'product') -FullProduct 2>&1 | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) {
+            $code = $LASTEXITCODE
+            $tail = (Get-Content -LiteralPath $log -Tail 18) -join "`n"
+            Write-Output ("::error::" + $tail.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A'))
+            exit $code
+          }
       - name: Stage the exact Windows ZIP and its corresponding source
         if: matrix.platform == 'windows-x64' && needs.metadata.outputs.tag != ''
         shell: pwsh
@@ -152,8 +158,8 @@ jobs:
           set -o pipefail
           log="$RUNNER_TEMP/package-rehearsal.log"
           bash pilot/check-native-ci.sh 2>&1 | tee "$log" || {
-            code=${PIPESTATUS[0]}
-            tail -25 "$log" | sed 's/%/%25/g; s/^/::error::/'
+            code=$?
+            tail -30 "$log" | python3 -c 'import sys; print("::error::" + sys.stdin.read().replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A"))'
             exit "$code"
           }
       - name: Exercise extracted Intel thin PKG, cold and offline-warm
@@ -163,8 +169,8 @@ jobs:
           set -o pipefail
           log="$RUNNER_TEMP/package-rehearsal.log"
           bash pilot/check-intel-ci.sh 2>&1 | tee "$log" || {
-            code=${PIPESTATUS[0]}
-            tail -25 "$log" | sed 's/%/%25/g; s/^/::error::/'
+            code=$?
+            tail -30 "$log" | python3 -c 'import sys; print("::error::" + sys.stdin.read().replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A"))'
             exit "$code"
           }
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
