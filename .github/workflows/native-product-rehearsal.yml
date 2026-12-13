@@ -100,18 +100,22 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          trap {
+            Write-Output "::error::Windows package failed at $($_.InvocationInfo.ScriptName) line $($_.InvocationInfo.ScriptLineNumber): $($_.Exception.Message)"
+            exit 1
+          }
           cargo fetch --locked
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($LASTEXITCODE -ne 0) { Write-Output "::error::cargo fetch exited $LASTEXITCODE"; exit $LASTEXITCODE }
           cargo test --locked --offline
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($LASTEXITCODE -ne 0) { Write-Output "::error::cargo test exited $LASTEXITCODE"; exit $LASTEXITCODE }
           cargo build --locked --offline --release --bin pilot
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($LASTEXITCODE -ne 0) { Write-Output "::error::cargo build exited $LASTEXITCODE"; exit $LASTEXITCODE }
           python -B pilot/test_notice_checkout.py
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($LASTEXITCODE -ne 0) { Write-Output "::error::python exited $LASTEXITCODE"; exit $LASTEXITCODE }
           python -B -m unittest discover -s pilot -p test_mac_translation.py
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($LASTEXITCODE -ne 0) { Write-Output "::error::python exited $LASTEXITCODE"; exit $LASTEXITCODE }
           python -B -m unittest discover -s pilot -p test_native_start.py
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($LASTEXITCODE -ne 0) { Write-Output "::error::python exited $LASTEXITCODE"; exit $LASTEXITCODE }
           # The host-side regression imports the model downloader, not the packaged Python.
           $record = @(Get-Content -LiteralPath pilot/ci_bootstrap/windows-x64-wav-runtime.lock |
             Where-Object { $_ -cmatch '^[0-9a-f]{64} certifi-[0-9.]+-py3-none-any\.whl ' })
@@ -123,13 +127,13 @@ jobs:
           $requirements = Join-Path $env:RUNNER_TEMP 'host-model-state-requirements.txt'
           "certifi @ $url --hash=sha256:$digest" | Set-Content -LiteralPath $requirements -Encoding ascii
           python -m pip --isolated --disable-pip-version-check install --no-index --no-deps --require-hashes -r $requirements
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($LASTEXITCODE -ne 0) { Write-Output "::error::python exited $LASTEXITCODE"; exit $LASTEXITCODE }
           powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File pilot/ci_bootstrap/test-windows-runtime-state.ps1
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($LASTEXITCODE -ne 0) { Write-Output "::error::powershell.exe exited $LASTEXITCODE"; exit $LASTEXITCODE }
           python -B pilot/test_model_state_sharing.py
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($LASTEXITCODE -ne 0) { Write-Output "::error::python exited $LASTEXITCODE"; exit $LASTEXITCODE }
           ./obs/rehearse-windows.ps1 -ObsRoot $env:OBS_HOST_DIR -Work (Join-Path $env:RUNNER_TEMP 'product') -FullProduct
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($LASTEXITCODE -ne 0) { Write-Output "::error::./obs/rehearse-windows.ps1 exited $LASTEXITCODE"; exit $LASTEXITCODE }
       - name: Stage the exact Windows ZIP and its corresponding source
         if: matrix.platform == 'windows-x64' && needs.metadata.outputs.tag != ''
         shell: pwsh
@@ -144,11 +148,25 @@ jobs:
           OBS_LAN_CI_NATIVE_THIN_ONLY: '1'
           OBS_LAN_CI_NATIVE_THIN_ARGOS: '1'
           OBS_LAN_CI_THIN_SOURCE_RECEIPT: '1'
-        run: bash pilot/check-native-ci.sh
+        run: |
+          set -o pipefail
+          log="$RUNNER_TEMP/package-rehearsal.log"
+          bash pilot/check-native-ci.sh 2>&1 | tee "$log" || {
+            code=${PIPESTATUS[0]}
+            tail -25 "$log" | sed 's/%/%25/g; s/^/::error::/'
+            exit "$code"
+          }
       - name: Exercise extracted Intel thin PKG, cold and offline-warm
         if: matrix.platform == 'macos-x86_64'
         shell: bash
-        run: bash pilot/check-intel-ci.sh
+        run: |
+          set -o pipefail
+          log="$RUNNER_TEMP/package-rehearsal.log"
+          bash pilot/check-intel-ci.sh 2>&1 | tee "$log" || {
+            code=${PIPESTATUS[0]}
+            tail -25 "$log" | sed 's/%/%25/g; s/^/::error::/'
+            exit "$code"
+          }
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         if: needs.metadata.outputs.tag != ''
         with:
