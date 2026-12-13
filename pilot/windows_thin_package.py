@@ -22,7 +22,7 @@ WORKER = DATA + "native-runtime/scripts/"
 BINARIES = {PREFIX+"obs-lan-interpreter.dll": True, DATA+"native-runtime/pilot.exe": False,
             DATA+"native-runtime/windows-owner.exe": False}
 LOCKS = ("windows-x64-wav-runtime.lock", "windows-x64-argos-extra.lock")
-SCRIPTS = ("worker_macos.py", "worker.py", "settings_contract.py", "speech_gate.py",
+SCRIPTS = ("worker_macos.py", "worker.py", "settings_contract.py", "speech_gate.py", "silero_gate.py",
            "mac_assets.py", "mac_translation.py", "mac_argos.py", "argos_assets.py",
            "mac_model_state.py", "supervise_macos.py", "native_voice.py",
            "native_argos.py", "argos_overlay.py", "wav_packet.py", "supervise_windows.py")

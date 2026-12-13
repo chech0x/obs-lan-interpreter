@@ -1,3 +1,4 @@
+#include "panel-activity-labels.h"
 #include "panel-windows.h"
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -81,7 +82,7 @@ QString modelName(const QString &active)
 }
 
 class InterpreterDock : public QWidget {
-    QLabel *radio, *model, *qr, *feedback;
+    QLabel *radio, *model, *acceleration, *translator, *silero, *qr, *feedback;
     QLineEdit *link;
     QPushButton *copy;
     QCheckBox *pin;
@@ -91,7 +92,7 @@ class InterpreterDock : public QWidget {
 public:
     InterpreterDock() {
         setObjectName(QStringLiteral("interpreter-radio-panel"));
-        setMinimumSize(304,550);
+        setMinimumSize(304,615);
         setAutoFillBackground(true);
         QPalette panelPalette=palette();
         panelPalette.setColor(QPalette::Window,QColor("#151934"));
@@ -121,6 +122,17 @@ public:
         model->setObjectName(QStringLiteral("listen-model"));
         QFont modelFont=model->font();modelFont.setPointSize(12);model->setFont(modelFont);
         model->setWordWrap(true);
+        acceleration=new QLabel;
+        acceleration->setObjectName(QStringLiteral("listen-acceleration"));
+        translator=new QLabel;
+        translator->setObjectName(QStringLiteral("listen-translator"));
+        silero=new QLabel;
+        silero->setObjectName(QStringLiteral("listen-silero"));
+        for (auto *label : {acceleration,translator,silero}) {
+            label->setWordWrap(true);
+            label->setTextFormat(Qt::PlainText);
+            label->setAlignment(Qt::AlignCenter);
+        }
         qr=new QLabel;
         qr->setObjectName(QStringLiteral("listen-qr"));
         qr->setAlignment(Qt::AlignCenter);
@@ -147,6 +159,7 @@ public:
             entry->setTextFormat(Qt::PlainText);entry->setAlignment(Qt::AlignCenter);
         }
         layout->addWidget(title);layout->addWidget(radio);layout->addWidget(model);
+        layout->addWidget(acceleration);layout->addWidget(translator);layout->addWidget(silero);
         layout->addSpacing(7);
         layout->addWidget(qr,0,Qt::AlignHCenter);layout->addWidget(link);
         layout->addWidget(hint);layout->addWidget(feedback);layout->addWidget(copy);layout->addWidget(pin);
@@ -168,7 +181,7 @@ public:
         refresh();
     }
 
-    QSize sizeHint() const override { return QSize(310,585); }
+    QSize sizeHint() const override { return QSize(330,680); }
     void applyTopmost(){
         auto *dock=qobject_cast<QDockWidget*>(parentWidget());
         if(!dock||!dock->isFloating()||dock->windowFlags().testFlag(Qt::WindowStaysOnTopHint)==pin->isChecked())return;
@@ -186,9 +199,25 @@ public:
         const auto phase=running ? state(dir,"radio.json").value("state").toString() : QString();
         const auto readiness=running ? state(dir,"runtime.json").value("state").toString() : QString();
         const auto speech=running ? state(dir,"model.json") : QJsonObject();
-        model->setText(modelName(speech.value("active").toString()).isEmpty()
-            ? QStringLiteral("Whisper: aún no hay un modelo activo")
-            : QStringLiteral("Whisper %1 cargado").arg(modelName(speech.value("active").toString())));
+        const auto worker=running ? state(dir,"worker-status.json") : QJsonObject();
+        const auto prefs=running ? state(dir,"settings.json") : QJsonObject();
+        const auto rows=InterpreterStatus::describe(phase=="ready",speech,worker,prefs);
+        InterpreterStatus::apply(acceleration,rows.acceleration);
+        InterpreterStatus::apply(translator,rows.translator);
+        InterpreterStatus::apply(silero,rows.noise);
+        const auto currentModel=modelName(speech.value("active").toString());
+        const auto waitingModel=modelName(speech.value("model").toString());
+        const auto modelPhase=speech.value("state").toString();
+        if (modelPhase=="loading" && !waitingModel.isEmpty())
+            model->setText(QStringLiteral("Cargando Whisper %1…").arg(waitingModel));
+        else if (modelPhase=="downloading" && !waitingModel.isEmpty())
+            model->setText(currentModel.isEmpty()
+                ? QStringLiteral("Descargando Whisper %1…").arg(waitingModel)
+                : QStringLiteral("Whisper %1 activo · descargando %2").arg(currentModel,waitingModel));
+        else
+            model->setText(currentModel.isEmpty()
+                ? QStringLiteral("Whisper: aún no hay un modelo activo")
+                : QStringLiteral("Whisper %1 activo").arg(currentModel));
         if (phase=="ready") radio->setText(QStringLiteral("Radio activa"));
         else if (phase=="recovering") radio->setText(QStringLiteral("Radio: reconectando en el mismo enlace"));
         else if (phase=="occupied") radio->setText(QStringLiteral("Radio: puerto ocupado"));
@@ -274,7 +303,7 @@ bool lan_windows_present_once(QWidget *widget,bool activated,bool &wasShown)
     frame->setFloating(true);
     auto *panel=static_cast<InterpreterDock*>(widget);
     panel->applyTopmost();
-    frame->resize(310,625);
+    frame->resize(330,705);
     frame->show();
     return true;
 }

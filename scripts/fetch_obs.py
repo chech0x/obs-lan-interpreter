@@ -7,7 +7,14 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MANIFEST = json.loads((ROOT / "obs/buildspec.json").read_text(encoding="utf-8"))
+MANIFESTS = {
+    "default": ROOT / "obs/buildspec.json",
+    "macos-arm64-obs32": ROOT / "obs/buildspec-macos-arm64-obs32.json",
+}
+
+
+def load_manifest(profile):
+    return json.loads(MANIFESTS[profile].read_text(encoding="utf-8"))
 
 
 def sha256(path):
@@ -15,15 +22,15 @@ def sha256(path):
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
-def fetch(target):
-    artifact = MANIFEST["assets"][target]
+def fetch(target, manifest):
+    artifact = manifest["assets"][target]
     directory = ROOT / ".obs-lab/downloads"
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / artifact["file"]
     if path.exists() and sha256(path) == artifact["sha256"]:
         return path
     pending = path.with_suffix(path.suffix + ".part")
-    url = artifact.get("url") or f"https://github.com/obsproject/obs-studio/releases/download/{MANIFEST['version']}/{path.name}"
+    url = artifact.get("url") or f"https://github.com/obsproject/obs-studio/releases/download/{manifest['version']}/{path.name}"
     try:
         subprocess.run(
             ["curl", "--fail", "--silent", "--show-error", "--location", "--retry", "3",
@@ -41,6 +48,13 @@ def fetch(target):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("target", choices=MANIFEST["assets"])
+    parser.add_argument("--profile", choices=MANIFESTS, default="default")
+    parser.add_argument("target")
     options = parser.parse_args()
-    print(fetch(options.target))
+    manifest = load_manifest(options.profile)
+    if options.target == "version":
+        print(manifest["version"])
+    elif options.target in manifest["assets"]:
+        print(fetch(options.target, manifest))
+    else:
+        parser.error(f"target {options.target!r} is not in profile {options.profile!r}")

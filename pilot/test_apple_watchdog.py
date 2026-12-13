@@ -78,7 +78,9 @@ class Tests(unittest.TestCase):
             if generation > 1:
                 self.assertEqual((work/"qr.png").read_bytes(), b"same QR bytes")
                 link = work / "listen-url"
-                self.assertEqual(link.read_text(), "http://192.168.0.10:8765/?key="+"a"*32+"\n")
+                self.assertEqual(link.read_text(), "http://fixture.local:8765/?key="+"a"*32+"\n")
+                self.assertEqual((work / "listen-ip").read_text(),
+                                 "http://192.168.0.10:8765/?key="+"a"*32+"\n")
                 if os.name != "nt":
                     self.assertEqual(stat.S_IMODE(link.stat().st_mode), 0o600)
                 self.assertFalse((work/"listen-url.pending").exists())
@@ -87,7 +89,8 @@ class Tests(unittest.TestCase):
             radios, ads, _, retired, qr = self.session(tmp, stalled)
             self.assertEqual((len(radios), len(ads), len(qr)), (2, 1, 1))
             self.assertEqual(retired, [1, 0, 2])
-            for private in ("qr.png", "qr-public.png", "listen-url", "listen-url.pending", "settings.json.captions"):
+            self.assertEqual(qr, ["http://fixture.local:8765/?key="+"a"*32])
+            for private in ("qr.png", "qr-public.png", "listen-url", "listen-url.pending", "listen-ip", "listen-ip.pending", "settings.json.captions"):
                 self.assertFalse((Path(tmp)/private).exists())
 
     def test_radio_scope_fails_closed_without_valid_settings(self):

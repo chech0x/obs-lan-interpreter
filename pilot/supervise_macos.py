@@ -127,15 +127,15 @@ def run(directory, host, ip, key, argos, pilot, python, worker, models, voice,
         ready.unlink(missing_ok=True)
         # /model and the filter share this file, not a process lifetime.
         # Clear the old generation's state once its last writer has stopped.
-        stale_model = directory / "model.json"
-        for attempt in range(6):
-            try:
-                stale_model.unlink(missing_ok=True)
-                break
-            except PermissionError as error:
-                if getattr(error, "winerror", None) not in (5, 32, 33) or attempt == 5:
-                    raise
-                delay(.025)
+        for stale in ("model.json", "worker-status.json", "worker-status.new"):
+            for attempt in range(6):
+                try:
+                    (directory / stale).unlink(missing_ok=True)
+                    break
+                except PermissionError as error:
+                    if getattr(error, "winerror", None) not in (5, 32, 33) or attempt == 5:
+                        raise
+                    delay(.025)
 
     try:
         if owner_gone():
@@ -160,14 +160,15 @@ def run(directory, host, ip, key, argos, pilot, python, worker, models, voice,
                     if announce:
                         bonjour = launch([DNS, "-R", "OBS LAN Interpreter", "_http._tcp", "local",
                                           str(links.port), "path=/"], {}, "bonjour.log")
-                    write_qr(links.ip, directory / "qr.png")
+                    write_qr(links.local, directory / "qr.png")
                     if panel_links:
-                        pending = directory / "listen-url.pending"
-                        fd = os.open(pending, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-                        with os.fdopen(fd, "w", encoding="ascii") as stream:
-                            stream.write(links.ip + "\n")
-                        pending.replace(directory / "listen-url")
-                        write_qr(links.ip.partition("?")[0], directory / "qr-public.png")
+                        for name, url in (("listen-url", links.local), ("listen-ip", links.ip)):
+                            pending = directory / (name + ".pending")
+                            fd = os.open(pending, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                            with os.fdopen(fd, "w", encoding="ascii") as stream:
+                                stream.write(url + "\n")
+                            pending.replace(directory / name)
+                        write_qr(links.local.partition("?")[0], directory / "qr-public.png")
                     with contextlib.suppress(OSError, ValueError):
                         write_caption_links(directory, links.ip)
                     session_established = True
@@ -211,7 +212,7 @@ def run(directory, host, ip, key, argos, pilot, python, worker, models, voice,
             finally:
                 names = ("qr.png", "settings.json.captions", "settings.json.captions.new")
                 if panel_links:
-                    names += ("qr-public.png", "listen-url", "listen-url.pending")
+                    names += ("qr-public.png", "listen-url", "listen-url.pending", "listen-ip", "listen-ip.pending")
                 for name in names:
                     (directory / name).unlink(missing_ok=True)
                 status(directory, "stopped" if owner_gone() else "unavailable")
@@ -230,7 +231,7 @@ def local_transport_check(url, token):
 
 def live(args):
     import fcntl
-    from native_argos import import_engine, maintain, supported, verified
+    from native_argos import import_engine, maintain, read_stage_progress, supported, verified
     from argos_overlay import cached, publish
     from native_voice import provision_voice
     import qrcode
@@ -307,6 +308,12 @@ def live(args):
         if argos is not None:
             def argos_status(directory, value):
                 status(directory, value, "argos")
+                if value != "downloading":
+                    (directory / "argos-progress.json").unlink(missing_ok=True)
+            def argos_progress(value):
+                pending = work / "argos-progress.new"
+                pending.write_text(json.dumps(value), encoding="utf-8")
+                pending.replace(work / "argos-progress.json")
             def check_prepared(model):
                 if not verified(model):
                     return False
@@ -331,7 +338,8 @@ def live(args):
                         return
                 try:
                     maintain(work, argos, stop.is_set, launch_optional, stop_child, stop.wait,
-                             argos_status, validate=check_prepared)
+                             argos_status, validate=check_prepared, read_progress=read_stage_progress,
+                             publish_progress=argos_progress)
                 except (OSError, ValueError):
                     argos_status(work, "failed")
             monitor = threading.Thread(target=prepare_optional, daemon=True, name="optional-argos")

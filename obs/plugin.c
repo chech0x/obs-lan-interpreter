@@ -291,6 +291,9 @@ static void capture_defaults(obs_data_t *settings) {
     obs_data_set_default_string(settings, "fixed_lan_access", "radio-overlays");
 #if defined(__APPLE__) || defined(OBS_LAN_BUNDLED_COMPANION)
     obs_data_set_default_string(settings, "translation_engine", "whisper");
+#if defined(__APPLE__) && defined(OBS_LAN_BUNDLED_COMPANION)
+    obs_data_set_default_bool(settings, "experimental_silero", false);
+#endif
 #endif
 }
 
@@ -310,6 +313,9 @@ static void capture_update(void *opaque, obs_data_t *settings) {
         obs_data_set_string(data, keys[i], obs_data_get_string(settings, keys[i]));
 #if defined(__APPLE__) || defined(OBS_LAN_BUNDLED_COMPANION)
     obs_data_set_int(data, "model_retry", obs_data_get_int(settings, "model_retry"));
+#endif
+#if defined(__APPLE__) && defined(OBS_LAN_BUNDLED_COMPANION)
+    obs_data_set_bool(data, "experimental_silero", obs_data_get_bool(settings, "experimental_silero"));
 #endif
     if (!obs_data_save_json_safe(data, path, "tmp", NULL))
         blog(LOG_WARNING, "LAN Interpreter: could not save pilot settings");
@@ -568,6 +574,14 @@ static obs_properties_t *capture_properties(void *opaque) {
 #if defined(OBS_LAN_BUNDLED_COMPANION)
     if (uses_native_pilot()) {
         obs_properties_add_text(p, "native_radio_info", lan_native_status(), OBS_TEXT_INFO);
+#if defined(__APPLE__)
+        char *silero = obs_module_file("native-runtime/filters/silero-vad.onnx");
+        if (silero && os_file_exists(silero)) {
+            obs_property_t *filter = obs_properties_add_bool(p, "experimental_silero", "Silero (experimental)");
+            obs_property_set_long_description(filter, "Segunda deteccion de voz para la traduccion. No cambia el audio original ni separa voces de instrumentos.");
+        }
+        bfree(silero);
+#endif
 #ifdef OBS_LAN_THIN_COMPANION
         obs_property_t *runtime_retry = obs_properties_add_button(
             p, "retry_runtime", "Reintentar preparar el motor local", native_runtime_retry_button);

@@ -1,0 +1,18 @@
+{
+  "version": "32.0.4",
+  "assets": {
+    "macos-deps": {
+      "file": "macos-deps-2025-08-23-universal.tar.xz",
+      "sha256": "9403bb43fb0a9bb215739a5659ca274fe884dbbbcd22bd9ca781c961fb041c42",
+      "url": "https://github.com/obsproject/obs-deps/releases/download/2025-08-23/macos-deps-2025-08-23-universal.tar.xz"
+    },
+    "source": {
+      "file": "OBS-Studio-32.0.4-Sources.tar.gz",
+      "sha256": "d9e62ea24305fbfe14c69a6422de1525fe84da232df2cc0d7e4601a840bdbba8"
+    },
+    "macos-arm64": {
+      "file": "OBS-Studio-32.0.4-macOS-Apple.dmg",
+      "sha256": "7c056644636a794cb18281af98d54b5795ad8b0985e950d93b8c510b645b6298"
+    }
+  }
+}

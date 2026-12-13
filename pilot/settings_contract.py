@@ -16,7 +16,7 @@ def _read(path):
     return {}
 
 
-def settings(path, default_hint, spanish=False, models=DEFAULT_MODELS, *, default_model="small", allow_argos=None):
+def settings(path, default_hint, spanish=False, models=DEFAULT_MODELS, *, default_model="small", allow_argos=None, allow_silero=False):
     values = dict(source_language="es", target_language="en", whisper_model=default_model,
                   keywords=default_hint, translation_engine="whisper")
     stored = _read(path)
@@ -33,6 +33,8 @@ def settings(path, default_hint, spanish=False, models=DEFAULT_MODELS, *, defaul
     if hint and not hint.endswith("."):
         hint += "."
     config = dict(source=source, target=target, model=model, hint=hint[:500])
+    if allow_silero and stored.get("experimental_silero") is True:
+        config["experimental_silero"] = True
     engine = values["translation_engine"]
     if engine == "argos":
         if allow_argos is False or (allow_argos is True and (source, target) != ("es", "en")):

@@ -7,7 +7,7 @@ from pathlib import Path
 import tempfile
 import time
 
-from argos_assets import FILES, install, ready
+from argos_assets import FILES, SIZE, install, ready
 from mac_assets import matches
 from argos_overlay import prepare as prepare_overlay
 
@@ -85,9 +85,31 @@ def prepare(model, stage, overlay=None, wheel_lock=None, archive_cache=None):
     os.replace(candidate, model)
 
 
+def read_stage_progress(stage):
+    try:
+        with (stage / "progress").open("rb") as stream:
+            raw = stream.read(97)
+        if len(raw) > 96:
+            return None
+        phase, sep, count = raw.decode("ascii").partition(":")
+        if not sep or not count.isdigit() or len(count) > 12:
+            return None
+        if phase not in ("dependencies", "cache", "download-1", "download-2",
+                         "checksum", "extracting", "validating"):
+            return None
+        count = int(count)
+        download = phase.startswith("download-")
+        if count > SIZE:
+            return None
+        return dict(phase=phase, bytes=count if download else 0,
+                    total=SIZE if download else 0)
+    except (OSError, ValueError):
+        return None
+
+
 def maintain(work, model, owner_gone, spawn, retire, wait, set_status,
              *, validate=verified, timeout=240., wall_timeout=3600.,
-             clock=time.monotonic, read_progress=lambda _: None, diagnostic=lambda _: None):
+             clock=time.monotonic, read_progress=lambda _: None, publish_progress=lambda _: None, diagnostic=lambda _: None):
     """Optional monitor, running away from the radio/watchdog/capture thread."""
     marker = work / "argos-ready"
     marker.unlink(missing_ok=True)
@@ -126,6 +148,7 @@ def maintain(work, model, owner_gone, spawn, retire, wait, set_status,
                     current = read_progress(stage)
                     if current is not None and current != progress:
                         progress, last_activity = current, now
+                        publish_progress(current)
                     remaining = min(started + wall_timeout, last_activity + timeout) - now
                     if remaining <= 0:
                         diagnostic("Argos preparation made no progress before the inactivity limit")

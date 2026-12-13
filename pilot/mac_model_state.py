@@ -8,7 +8,7 @@ from pathlib import Path
 from mac_assets import Cancelled
 
 
-def publish_to(path):
+def publish_to(path, backend=lambda: None):
     last_download = 0.
     def publish(state, model, active, count=0, total=0, detail=""):
         nonlocal last_download
@@ -22,6 +22,9 @@ def publish_to(path):
         path_obj = Path(path)
         payload = dict(state=state, model=model, active=active or "",
                        bytes=count, total=total, detail=detail)
+        engine = backend()
+        if active and engine in ("cpu", "metal", "cuda"):
+            payload["backend"] = engine
         temp = path_obj.with_suffix(".tmp")
         temp.write_text(json.dumps(payload), encoding="utf-8")
         try:
@@ -44,6 +47,28 @@ def publish_to(path):
             except PermissionError:
                 # A scanner may briefly own the temporary file as well.
                 pass
+    return publish
+
+
+def publish_worker_to(model_status_path):
+    if not model_status_path:
+        return lambda **_: None
+    path = Path(model_status_path).with_name("worker-status.json")
+    state = {}
+    saved = None
+    def publish(**changes):
+        nonlocal saved
+        state.update(changes)
+        payload = json.dumps(state, sort_keys=True)
+        if payload == saved:
+            return
+        temp = path.with_suffix(".new")
+        try:
+            temp.write_text(payload, encoding="ascii")
+            temp.replace(path)
+        except OSError:
+            return
+        saved = payload
     return publish
 
 

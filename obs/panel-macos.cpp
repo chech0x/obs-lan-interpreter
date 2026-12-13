@@ -1,3 +1,4 @@
+#include "panel-activity-labels.h"
 #include <cstddef>
 #include <dlfcn.h>
 #include <sys/syslimits.h>
@@ -22,6 +23,7 @@ extern "C" bool lan_macos_private_dir(char *, std::size_t);
 #include <QLineEdit>
 #include <QPointer>
 #include <QPushButton>
+#include <QProgressBar>
 #include <QRegularExpression>
 #include <QThread>
 #include <QTimer>
@@ -50,6 +52,13 @@ QString validatedLink(const QByteArray &data)
     const auto text=QString::fromLatin1(data).trimmed();
     static const QRegularExpression pattern(
         R"(^http://([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3}):([0-9]{1,5})/\?key=[0-9a-f]{32}$)");
+    static const QRegularExpression local(
+        R"(^http://[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.local:([0-9]{1,5})/\?key=[0-9a-f]{32}$)");
+    const auto localMatch=local.match(text);
+    if (localMatch.hasMatch()) {
+        const int port=localMatch.captured(1).toInt();
+        return port>=1 && port<=65535 && QUrl(text).isValid() ? text : QString();
+    }
     const auto match=pattern.match(text);
     if (!match.hasMatch()) return {};
     int oct[4]={};
@@ -83,17 +92,18 @@ QString modelName(const QString &active)
 }
 
 class InterpreterDock : public QWidget {
-    QLabel *radio, *model, *qr, *feedback;
+    QLabel *radio, *model, *acceleration, *translator, *silero, *qr, *feedback;
     QLineEdit *link;
-    QPushButton *copy;
+    QPushButton *copy, *copyIp;
+    QProgressBar *argosProgress;
     QCheckBox *pin;
     QTimer timer;
-    QString currentLink;
+    QString currentLink, ipLink;
     QByteArray displayedQr;
 public:
     InterpreterDock() {
         setObjectName(QStringLiteral("interpreter-radio-panel"));
-        setMinimumSize(304,550);
+        setMinimumSize(304,615);
         setAutoFillBackground(true);
         QPalette panelPalette=palette();
         panelPalette.setColor(QPalette::Window,QColor("#151934"));
@@ -123,6 +133,17 @@ public:
         model->setObjectName(QStringLiteral("listen-model"));
         QFont modelFont=model->font();modelFont.setPointSize(12);model->setFont(modelFont);
         model->setWordWrap(true);
+        acceleration=new QLabel;
+        acceleration->setObjectName(QStringLiteral("listen-acceleration"));
+        translator=new QLabel;
+        translator->setObjectName(QStringLiteral("listen-translator"));
+        silero=new QLabel;
+        silero->setObjectName(QStringLiteral("listen-silero"));
+        for (auto *label : {acceleration,translator,silero}) {
+            label->setWordWrap(true);
+            label->setTextFormat(Qt::PlainText);
+            label->setAlignment(Qt::AlignCenter);
+        }
         qr=new QLabel;
         qr->setObjectName(QStringLiteral("listen-qr"));
         qr->setAlignment(Qt::AlignCenter);
@@ -135,12 +156,18 @@ public:
         hint->setObjectName(QStringLiteral("listen-hint"));hint->setWordWrap(true);
         link=new QLineEdit;
         link->setObjectName(QStringLiteral("listen-link"));
-        link->setAccessibleName(QStringLiteral("Enlace de escucha por IP"));
+        link->setAccessibleName(QStringLiteral("Enlace de escucha por Bonjour"));
         link->setAlignment(Qt::AlignCenter);
         link->setReadOnly(true);
         copy=new QPushButton(QStringLiteral("Copiar enlace de escucha"));
         copy->setObjectName(QStringLiteral("listen-copy"));
         copy->setMinimumHeight(33);
+        copyIp=new QPushButton(QStringLiteral("Copiar enlace por IP"));
+        copyIp->setObjectName(QStringLiteral("listen-copy-ip"));
+        argosProgress=new QProgressBar;
+        argosProgress->setObjectName(QStringLiteral("argos-download-progress"));
+        argosProgress->setAccessibleName(QStringLiteral("Progreso de descarga de Argos"));
+        argosProgress->hide();
         pin=new QCheckBox(QStringLiteral("Siempre encima"));
         pin->setObjectName(QStringLiteral("listen-topmost"));
         QSettings prefs(QSettings::IniFormat,QSettings::UserScope,"OBS LAN Interpreter","Radio Dock");
@@ -149,9 +176,11 @@ public:
             entry->setTextFormat(Qt::PlainText);entry->setAlignment(Qt::AlignCenter);
         }
         layout->addWidget(title);layout->addWidget(radio);layout->addWidget(model);
+        layout->addWidget(acceleration);layout->addWidget(translator);layout->addWidget(silero);
+        layout->addWidget(argosProgress);
         layout->addSpacing(7);
         layout->addWidget(qr,0,Qt::AlignHCenter);layout->addWidget(link);
-        layout->addWidget(hint);layout->addWidget(feedback);layout->addWidget(copy);layout->addWidget(pin);
+        layout->addWidget(hint);layout->addWidget(feedback);layout->addWidget(copy);layout->addWidget(copyIp);layout->addWidget(pin);
         layout->addStretch();
         QObject::connect(pin,&QCheckBox::toggled,this,[this](bool enabled){
             QSettings prefs(QSettings::IniFormat,QSettings::UserScope,"OBS LAN Interpreter","Radio Dock");
@@ -165,12 +194,19 @@ public:
                 feedback->setText(QStringLiteral("Enlace de escucha copiado."));
             }
         });
+        QObject::connect(copyIp,&QPushButton::clicked,this,[this]{
+            refresh();
+            if (!ipLink.isEmpty()) {
+                QApplication::clipboard()->setText(ipLink);
+                feedback->setText(QStringLiteral("Enlace por IP copiado."));
+            }
+        });
         QObject::connect(&timer,&QTimer::timeout,this,[this]{refresh();});
         timer.start(500);
         refresh();
     }
 
-    QSize sizeHint() const override { return QSize(310,585); }
+    QSize sizeHint() const override { return QSize(330,680); }
     void applyTopmost(){
         auto *dock=qobject_cast<QDockWidget*>(parentWidget());
         if(!dock||!dock->isFloating()||dock->windowFlags().testFlag(Qt::WindowStaysOnTopHint)==pin->isChecked())return;
@@ -188,9 +224,25 @@ public:
         const auto phase=running ? state(dir,"radio.json").value("state").toString() : QString();
         const auto readiness=running ? state(dir,"runtime.json").value("state").toString() : QString();
         const auto speech=running ? state(dir,"model.json") : QJsonObject();
-        model->setText(modelName(speech.value("active").toString()).isEmpty()
-            ? QStringLiteral("Whisper: aún no hay un modelo activo")
-            : QStringLiteral("Whisper %1 cargado").arg(modelName(speech.value("active").toString())));
+        const auto worker=running ? state(dir,"worker-status.json") : QJsonObject();
+        const auto prefs=running ? state(dir,"settings.json") : QJsonObject();
+        const auto rows=InterpreterStatus::describe(phase=="ready",speech,worker,prefs);
+        InterpreterStatus::apply(acceleration,rows.acceleration);
+        InterpreterStatus::apply(translator,rows.translator);
+        InterpreterStatus::apply(silero,rows.noise);
+        const auto currentModel=modelName(speech.value("active").toString());
+        const auto waitingModel=modelName(speech.value("model").toString());
+        const auto modelPhase=speech.value("state").toString();
+        if (modelPhase=="loading" && !waitingModel.isEmpty())
+            model->setText(QStringLiteral("Cargando Whisper %1…").arg(waitingModel));
+        else if (modelPhase=="downloading" && !waitingModel.isEmpty())
+            model->setText(currentModel.isEmpty()
+                ? QStringLiteral("Descargando Whisper %1…").arg(waitingModel)
+                : QStringLiteral("Whisper %1 activo · descargando %2").arg(currentModel,waitingModel));
+        else
+            model->setText(currentModel.isEmpty()
+                ? QStringLiteral("Whisper: aún no hay un modelo activo")
+                : QStringLiteral("Whisper %1 activo").arg(currentModel));
         if (phase=="ready") radio->setText(QStringLiteral("Radio activa"));
         else if (phase=="recovering") radio->setText(QStringLiteral("Radio: reconectando en el mismo enlace"));
         else if (phase=="occupied") radio->setText(QStringLiteral("Radio: puerto ocupado"));
@@ -205,6 +257,26 @@ public:
         const char *tone=phase=="ready"?"#9cf1bf":
             (phase=="recovering"||phase=="starting"||phase=="preparing-voice"||readiness=="downloading")?"#fce08a":"#ffafae";
         radio->setStyleSheet(QStringLiteral("color:%1").arg(QString::fromLatin1(tone)));
+        const auto argos=running ? state(dir,"argos.json").value("state").toString() : QString();
+        argosProgress->setVisible(argos=="downloading");
+        if (argos=="downloading") {
+            const auto progress=state(dir,"argos-progress.json");
+            const qint64 total=progress.value("total").toInteger();
+            const qint64 count=progress.value("bytes").toInteger();
+            if (total>0 && count>=0 && count<=total) {
+                argosProgress->setRange(0,100);
+                argosProgress->setValue(int(100.0*count/total));
+                argosProgress->setFormat(QStringLiteral("Argos %p% · %1 / %2 MB")
+                    .arg(count/1000000).arg(total/1000000));
+            } else {
+                argosProgress->setRange(0,100);
+                argosProgress->setValue(0);
+                const auto step=progress.value("phase").toString();
+                argosProgress->setFormat(step=="checksum" || step=="validating" ?
+                    QStringLiteral("Verificando Argos…") : step=="extracting" ?
+                    QStringLiteral("Extrayendo Argos…") : QStringLiteral("Preparando Argos…"));
+            }
+        }
         const bool publicLink=running && publicRadio(dir);
         QString nextLink=phase=="ready" ? validatedLink(readBounded(dir,"listen-url",512)) : QString();
         if (publicLink && !nextLink.isEmpty()) nextLink.truncate(nextLink.indexOf('?'));
@@ -212,6 +284,9 @@ public:
             currentLink=nextLink;
             link->setText(currentLink);
         }
+        ipLink=phase=="ready" ? validatedLink(readBounded(dir,"listen-ip",512)) : QString();
+        if (publicLink && !ipLink.isEmpty()) ipLink.truncate(ipLink.indexOf('?'));
+        copyIp->setEnabled(!ipLink.isEmpty());
         copy->setEnabled(!currentLink.isEmpty());
         if (currentLink.isEmpty()) feedback->setText(QStringLiteral("El enlace aparece cuando la radio esté lista."));
         else if (publicLink) feedback->setText(QStringLiteral("Sin clave: cualquiera en esta red puede escuchar."));
@@ -272,7 +347,7 @@ static bool lan_macos_present_once(QWidget *widget,bool activated,bool &wasShown
     frame->setFloating(true);
     auto *panel=static_cast<InterpreterDock*>(widget);
     panel->applyTopmost();
-    frame->resize(310,625);
+    frame->resize(330,705);
     frame->show();
     return true;
 }
