@@ -12,22 +12,7 @@ import sys
 import wave
 from pathlib import Path
 
-from settings_contract import configure_cpu_whisper, model_selection, settings
-
-def metal_allowed(system, machine, environment):
-    if (system != "darwin" or machine.lower() not in ("arm64", "aarch64")
-            or environment.get("OBS_LAN_MAC_WHISPER_BACKEND") == "cpu"
-            or environment.get("GGML_METAL_DEVICES") == "0"):
-        return False
-    # A virtual Mac advertises a paravirtual Metal device. Use the CPU
-    # before importing ggml so it never initializes that device's shaders.
-    try:
-        model = subprocess.check_output(["/usr/sbin/sysctl", "-n", "hw.model"],
-                                        text=True, timeout=2).strip()
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return bool(model) and not model.startswith("VirtualMac")
-
+from settings_contract import configure_cpu_whisper, metal_allowed, model_selection, settings
 
 USE_METAL = metal_allowed(sys.platform, platform.machine(), os.environ)
 if not USE_METAL:

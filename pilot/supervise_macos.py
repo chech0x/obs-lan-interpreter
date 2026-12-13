@@ -160,15 +160,16 @@ def run(directory, host, ip, key, argos, pilot, python, worker, models, voice,
                     if announce:
                         bonjour = launch([DNS, "-R", "OBS LAN Interpreter", "_http._tcp", "local",
                                           str(links.port), "path=/"], {}, "bonjour.log")
-                    write_qr(links.local, directory / "qr.png")
+                    listener = links.local if announce else links.ip
+                    write_qr(listener, directory / "qr.png")
                     if panel_links:
-                        for name, url in (("listen-url", links.local), ("listen-ip", links.ip)):
+                        for name, url in (("listen-url", listener), ("listen-ip", links.ip)):
                             pending = directory / (name + ".pending")
                             fd = os.open(pending, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
                             with os.fdopen(fd, "w", encoding="ascii") as stream:
                                 stream.write(url + "\n")
                             pending.replace(directory / name)
-                        write_qr(links.local.partition("?")[0], directory / "qr-public.png")
+                        write_qr(listener.partition("?")[0], directory / "qr-public.png")
                     with contextlib.suppress(OSError, ValueError):
                         write_caption_links(directory, links.ip)
                     session_established = True

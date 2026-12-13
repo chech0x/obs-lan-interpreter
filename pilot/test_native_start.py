@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from supervise_macos import run, configuration, urls
 
@@ -60,6 +60,18 @@ class NativeCompanionTests(unittest.TestCase):
             self.assertEqual(state["state"], "stopped")
             self.assertNotIn("a" * 32, json.dumps(state))
 
+    def test_listener_uses_ip_without_bonjour(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            radio = Mock()
+            radio.poll.return_value = None
+            qr = Mock()
+            run(root, "fixture", "192.168.1.5", "a" * 32, None,
+                Path("pilot"), Path("python"), Path("worker"), Path("models"), Path("voice"),
+                lambda: qr.called, lambda *_: radio, lambda *_: True, Mock(), qr,
+                lambda _: None, lambda _: None, announce=False, panel_links=False)
+            qr.assert_called_once_with("http://192.168.1.5:8765/?key=" + "a" * 32, root / "qr.png")
+
     def test_failure_to_verify_http_never_advertises_or_writes_qr(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -77,6 +89,18 @@ class NativeCompanionTests(unittest.TestCase):
 
 
 class CPUBackendTests(unittest.TestCase):
+    def test_metal_selection_on_physical_and_virtual_apple_silicon(self):
+        from settings_contract import metal_allowed
+        with patch("settings_contract.subprocess.check_output") as hardware:
+            hardware.return_value = "Mac14,3\n"
+            self.assertTrue(metal_allowed("darwin", "arm64", {}))
+            hardware.return_value = "VirtualMac2,1\n"
+            self.assertFalse(metal_allowed("darwin", "arm64", {}))
+            hardware.reset_mock()
+            self.assertFalse(metal_allowed("darwin", "arm64", {"OBS_LAN_MAC_WHISPER_BACKEND": "cpu"}))
+            self.assertFalse(metal_allowed("win32", "AMD64", {}))
+            hardware.assert_not_called()
+
     def test_apple_cpu_worker_prevents_metal_device_initialization(self):
         from settings_contract import configure_cpu_whisper
         env = {"GGML_METAL_DEVICES": "1", "unrelated": "keep"}

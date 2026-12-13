@@ -1,5 +1,6 @@
 """Shared settings contract for the local OBS interpreter workers."""
 import json
+import subprocess
 from pathlib import Path
 
 DEFAULT_MODELS = ("tiny", "base", "small", "medium", "large-v3")
@@ -45,6 +46,21 @@ def settings(path, default_hint, spanish=False, models=DEFAULT_MODELS, *, defaul
     elif engine != "whisper":
         raise ValueError("unsupported translation engine")
     return config
+
+
+def metal_allowed(system, machine, environment):
+    if (system != "darwin" or machine.lower() not in ("arm64", "aarch64")
+            or environment.get("OBS_LAN_MAC_WHISPER_BACKEND") == "cpu"
+            or environment.get("GGML_METAL_DEVICES") == "0"):
+        return False
+    # A virtual Mac advertises a paravirtual Metal device. Use the CPU
+    # before importing ggml so it never initializes that device's shaders.
+    try:
+        model = subprocess.check_output(["/usr/sbin/sysctl", "-n", "hw.model"],
+                                        text=True, timeout=2).strip()
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return bool(model) and not model.startswith("VirtualMac")
 
 
 def configure_cpu_whisper(platform_name, environment):
