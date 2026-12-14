@@ -732,7 +732,28 @@ mod event_writes {
     }
     #[test]
     fn stalled_socket_times_out_and_a_fast_socket_receives_the_exact_frame() {
-        let (mut slow,_unread)=pair();
+        let (mut slow,unread)=pair();
+        // Windows can buffer the entire fixture on loopback. Cap both ends so this
+        // test creates real backpressure rather than relying on default buffers.
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::AsRawSocket;
+            #[link(name="Ws2_32")]
+            extern "system" {
+                fn setsockopt(socket: usize, level: i32, name: i32,
+                              value: *const i32, length: i32) -> i32;
+            }
+            const SOL_SOCKET: i32 = 0xffff;
+            const SO_SNDBUF: i32 = 0x1001;
+            const SO_RCVBUF: i32 = 0x1002;
+            let buffer_bytes: i32 = 4096;
+            // SAFETY: each socket stays live and setsockopt copies the i32 value.
+            for (socket, option) in [(&slow, SO_SNDBUF), (&unread, SO_RCVBUF)] {
+                let rc = unsafe { setsockopt(socket.as_raw_socket() as usize, SOL_SOCKET,
+                    option, &buffer_bytes, std::mem::size_of::<i32>() as i32) };
+                assert_eq!(rc, 0, "could not cap the test TCP buffer");
+            }
+        }
         let (mut fast,mut read)=pair();
         let (ready,started)=mpsc::sync_channel(0);
         let blocked=thread::spawn(move||{
@@ -747,6 +768,7 @@ mod event_writes {
         read.read_exact(&mut output[..frame.len()]).unwrap();
         assert_eq!(&output[..frame.len()],frame);
         assert_eq!(blocked.join().unwrap(),io::ErrorKind::TimedOut);
+        drop(unread);
     }
 }
 
