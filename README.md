@@ -64,6 +64,17 @@ Sigue los mismos [pasos de instalación de macOS](#mac-apple-silicon), pero usa 
 - **Argos (texto ES → EN)** usa **una sola pasada de Whisper** para transcribir el español. Después Argos, un modelo de texto más pequeño, traduce esa transcripción al inglés y Piper lee el resultado. Al evitar la segunda pasada de audio puede responder más rápido, sobre todo con Whisper Medium o Large. No es garantía: mide con tu equipo; si Whisper se equivoca en el original, Argos recibe ese error.
 - En **propiedades del filtro**, pulsa **Preparar Argos ES a EN**. En el panel flotante **OBS LAN Interpreter** puedes seguir la descarga y preparación cuando el indicador esté disponible. Puede tardar; conviene hacerlo antes del evento. Cuando termine, vuelve a abrir las propiedades si no se actualizaron y elige **Motor de traducción → Argos (texto ES → EN)**. Descargarlo no lo activa por sí solo. Pruébalo con unas frases del evento y comprueba que el panel muestre el motor activo. Una vez preparados los componentes y modelos, reutilízalos sin internet.
 
+### Guardar original y traducción como texto
+
+1. Con el filtro LAN Interpreter activo, abre **Paneles → OBS LAN Interpreter**. Debajo del QR están los dos botones de grabación; si la ventana está baja, desplázate hacia abajo.
+2. Pulsa **Iniciar grabación** (verde). Cuando el panel diga **Grabando texto: original y traducido**, comienza a hablar. No hace falta iniciar la grabación de audio o video de OBS ni tener un oyente conectado.
+3. Pulsa **Detener grabación** (rojo mientras está activa) y espera **Textos guardados en Documentos**. El color gris indica que ese botón no está disponible en el estado actual.
+
+- Se guardan dos archivos de texto UTF-8, por ejemplo `obs-interpreter_20261214-122543-123_original.txt` y `obs-interpreter_20261214-122543-123_traducido.txt`. Comparten prefijo y fecha/hora local de inicio.
+- Se escriben en la carpeta **Documentos** configurada por macOS o Windows (incluida una ubicación redirigida por el sistema). Cada frase final aceptada ocupa una línea en cada archivo.
+- Interpreter no graba audio ni envía los textos. Solo registra las frases que el motor acepta después de iniciar y antes de detener la sesión. Si cierras OBS, se conservan los textos ya escritos y puedes iniciar otra grabación al volver.
+- Si macOS pide acceso a **Documentos**, autoriza a OBS para que pueda guardar allí. En macOS, volver a OBS desde el Dock trae también la ventana principal, aunque el panel esté flotando.
+
 ## 3. Comparte la radio por QR o enlace local
 
 Abre **Paneles → OBS LAN Interpreter** si no ves el panel flotante. Cuando la radio esté activa, escanea su QR desde un celular en la misma red local y pulsa **Escuchar**. Puedes compartir **Copiar enlace de escucha**.

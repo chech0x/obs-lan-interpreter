@@ -70,10 +70,10 @@ jobs:
             runner: windows-2022
             arch: x64
           - platform: macos-x86_64
-            runner: macos-15-intel
+            runner: macos-26-intel
             arch: x86_64
           - platform: macos-arm64
-            runner: macos-15
+            runner: macos-26
             arch: arm64
     runs-on: ${{ matrix.runner }}
     env:

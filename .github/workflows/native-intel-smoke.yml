@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   native-intel:
-    runs-on: macos-15-intel
+    runs-on: macos-26-intel
     timeout-minutes: 45
     env:
       OBS_LAN_CI_NATIVE_SMOKE: '1'

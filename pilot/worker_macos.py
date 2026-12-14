@@ -31,6 +31,7 @@ from argos_overlay import activate
 from wav_packet import PcmWavLimitError, wav_packet
 from speech_gate import analyze, confidence_from_segments, reject_text
 from silero_gate import OptionalVeto
+from transcript_recording import Recorder
 
 MODELS = ("base", "small", "small-q5_1", "medium-q5_0", "large-v3-q5_0")
 
@@ -139,6 +140,7 @@ def main():
                      name="whisper-models").start()
     trace = os.environ.get("OBS_LAN_PILOT_TRACE") == "1"
     frame = 0
+    recorder = Recorder(Path(path).parent) if path else None
     print("READY", flush=True)
     while raw := read_exact(sys.stdin.buffer, 4):
         n, = struct.unpack("<I", raw)
@@ -208,6 +210,8 @@ def main():
                 print("{}", flush=True)
                 continue
             original, translated = pair
+            if recorder is not None:
+                recorder.submit(original, translated)
             trace_stage(trace, frame, "piper-start", chars=len(translated))
             output = io.BytesIO()
             with wave.open(output, "wb") as dst:
@@ -235,6 +239,9 @@ def main():
         except Exception as exc:
             print(f"mac speech worker: {type(exc).__name__}", file=sys.stderr, flush=True)
             print(json.dumps({"error": type(exc).__name__}), flush=True)
+
+    if recorder is not None:
+        recorder.close()
 
 
 if __name__ == "__main__":

@@ -62,9 +62,12 @@ int main(int argc,char **argv) {
     auto *progress=dock->findChild<QProgressBar*>("argos-download-progress");
     if (!copy || copy->isEnabled() || !ip || ip->isEnabled() ||
         !progress || !progress->isHidden()) return 6;
+    auto *start=dock->findChild<QPushButton*>("transcript-start");
+    auto *stop=dock->findChild<QPushButton*>("transcript-stop");
+    if (!start || !stop || start->isEnabled() || stop->isEnabled()) return 20;
     auto *pin=dock->findChild<QCheckBox*>("listen-topmost");
     auto *qr=dock->findChild<QLabel*>("listen-qr");
-    if (!pin || !qr || qr->size()!=QSize(270,270)) return 9;
+    if (!pin || !qr || qr->size()!=QSize(216,216)) return 9;
     auto step=[]{
         QEventLoop loop;
         QTimer::singleShot(300,&loop,&QEventLoop::quit);

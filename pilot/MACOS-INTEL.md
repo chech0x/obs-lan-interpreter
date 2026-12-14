@@ -1,7 +1,7 @@
 # Private macOS Intel candidate
 
 Use the separate private GitHub Actions workflow Private Intel Interpreter
-validation on native macos-15-intel. It rejects Rosetta and verifies the runner,
+validation on native macos-26-intel. It rejects Rosetta and verifies the runner,
 Rust host, Python, compiled extension and extracted libOBS/plugin architecture.
 OBS is the same pinned official 33.1.0-beta1 Intel DMG with the pinned universal
 SDK dependencies. This is a headless test, not GUI or physical Intel Mac test.

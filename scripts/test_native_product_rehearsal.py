@@ -40,7 +40,7 @@ class HostedRehearsal(unittest.TestCase):
     def test_matrix_calls_each_exact_package_recipe(self):
         text = WORKFLOW.read_text(encoding="utf8")
         for platform, runner in (("windows-x64","windows-2022"),("macos-arm64","macos-26"),
-                                 ("macos-x86_64","macos-15-intel")):
+                                 ("macos-x86_64","macos-26-intel")):
             self.assertIn(f"- platform: {platform}\n            runner: {runner}",text)
             self.assertIn(f"if: matrix.platform == '{platform}'",text)
         for recipe in ("scripts/fetch_obs.py windows-x64","rehearse-windows.ps1",

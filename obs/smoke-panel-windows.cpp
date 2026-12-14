@@ -11,10 +11,14 @@
 #include <QLineEdit>
 #include <QMainWindow>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QProgressBar>
 #include <QLabel>
 #include <QPixmap>
 #include <QTemporaryDir>
+#include <QStandardPaths>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QDir>
 #include <cstdio>
 #include <cstdlib>
@@ -72,11 +76,46 @@ int main(int argc, char **argv)
     put(work.filePath("radio.json"), R"({"state":"ready"})");
     put(work.filePath("listen-ip"), "http://192.168.1.8:8765/?key=0123456789abcdef0123456789abcdef\n");
     put(work.filePath("listen-url"), "http://fixture.local:8765/?key=0123456789abcdef0123456789abcdef\n");
+    auto *recordStart=panel->findChild<QPushButton*>("transcript-start");
+    auto *recordStop=panel->findChild<QPushButton*>("transcript-stop");
+    if (!recordStart || !recordStop || recordStart->isEnabled() || recordStop->isEnabled()) return 34;
+    put(work.filePath("transcript-status.json"), R"({"state":"idle"})");
+    lan_windows_refresh_dock(panel);
+    if (!recordStart->isEnabled() || recordStop->isEnabled()) return 35;
+    const auto doc=QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+    const auto readCommand=[&]{
+        QFile file(work.filePath("transcript-request.json"));
+        if (!file.open(QIODevice::ReadOnly)) return QJsonObject();
+        return QJsonDocument::fromJson(file.readAll()).object();
+    };
+    if (QDir(doc).exists() && !doc.isEmpty()) {
+        recordStart->click();
+        const auto cmd=readCommand();
+        if (cmd.value("action")!="start" || cmd.value("documents")!=doc ||
+            cmd.value("stamp").toString().size()!=19 || cmd.value("id").toString().size()!=32) return 36;
+        put(work.filePath("transcript-status.json"), QJsonDocument(QJsonObject{
+            {"id",cmd.value("id")},{"state","recording"}}).toJson());
+    } else {
+        put(work.filePath("transcript-status.json"), R"({"state":"recording"})");
+    }
+    lan_windows_refresh_dock(panel);
+    if (recordStart->isEnabled() || !recordStop->isEnabled()) return 37;
+    recordStop->click();
+    const auto finish=readCommand();
+    if (finish.value("action")!="stop") return 38;
+    put(work.filePath("transcript-status.json"), QJsonDocument(QJsonObject{
+        {"id",finish.value("id")},{"state","idle"},{"detail","saved"}}).toJson());
+    lan_windows_refresh_dock(panel);
+    if (!recordStart->isEnabled() || recordStop->isEnabled()) return 39;
     QImage bitmap(20,20,QImage::Format_RGB32);
     bitmap.fill(Qt::black);
     if (!bitmap.save(work.filePath("qr.png"))) return 5;
     lan_windows_refresh_dock(panel);
     if (!copy->isEnabled() || link->text().isEmpty() || qr->pixmap().isNull() || !model->text().contains("Base")) return 6;
+    const auto buttonColor=[](QWidget *button){return button->grab().toImage().pixelColor(8,5);};
+    if (buttonColor(recordStart)!=QColor("#9cf1bf") || buttonColor(recordStop)!=QColor("#a8b0cc") ||
+        buttonColor(copy)!=QColor("#f7f8ff")) return 40;
+    if (qr->geometry().bottom()>=link->geometry().top()) return 41;
     if (link->text()!="http://fixture.local:8765/?key=0123456789abcdef0123456789abcdef" ||
         fallback->text()!="http://192.168.1.8:8765/?key=0123456789abcdef0123456789abcdef") return 29;
     if (!accel->text().contains("activa") || !engine->accessibleName().startsWith("Argos") ||
@@ -127,7 +166,7 @@ int main(int argc, char **argv)
     QCoreApplication::processEvents();
     if (!dock.isFloating() || !dock.isVisible() || !dock.isWindow() || dock.widget()!=panel) return 8;
     if (!dock.testAttribute(Qt::WA_ShowWithoutActivating) || dock.size()!=QSize(330,705) ||
-        qr->size()!=QSize(270,270) || !dock.windowFlags().testFlag(Qt::WindowStaysOnTopHint) ||
+        qr->size()!=QSize(216,216) || !dock.windowFlags().testFlag(Qt::WindowStaysOnTopHint) ||
         main.windowFlags().testFlag(Qt::WindowStaysOnTopHint)) return 21;
     pin->setChecked(false);
     if (dock.windowFlags().testFlag(Qt::WindowStaysOnTopHint) || !dock.isVisible()) return 22;

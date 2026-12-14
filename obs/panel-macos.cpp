@@ -1,4 +1,5 @@
 #include "panel-activity-labels.h"
+#include "transcript-controls.h"
 #include <cstddef>
 #include <dlfcn.h>
 #include <sys/syslimits.h>
@@ -23,6 +24,7 @@ extern "C" bool lan_macos_private_dir(char *, std::size_t);
 #include <QLineEdit>
 #include <QPointer>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QProgressBar>
 #include <QRegularExpression>
 #include <QThread>
@@ -99,19 +101,21 @@ class InterpreterDock : public QWidget {
     QLabel *smartTurn;
     QCheckBox *pin;
     QTimer timer;
+    TranscriptControls transcripts;
     QString currentLink, ipLink;
     QByteArray displayedQr;
 public:
     InterpreterDock() {
         setObjectName(QStringLiteral("interpreter-radio-panel"));
-        setMinimumSize(304,615);
+        setMinimumSize(304,360);
         setAutoFillBackground(true);
         QPalette panelPalette=palette();
         panelPalette.setColor(QPalette::Window,QColor("#151934"));
         panelPalette.setColor(QPalette::WindowText,QColor("#f7f8ff"));
         setPalette(panelPalette);
         setStyleSheet(QStringLiteral(
-            "QWidget#interpreter-radio-panel { background:#151934; color:#f7f8ff; }"
+            "QWidget#interpreter-radio-panel, QScrollArea#interpreter-panel-scroll, QWidget#interpreter-panel-content"
+            " { background:#151934; color:#f7f8ff; }"
             "QWidget#interpreter-radio-panel QLabel { color:#f7f8ff; background:transparent; }"
             "QWidget#interpreter-radio-panel QLabel#listen-qr { background:white; border-radius:4px; }"
             "QWidget#interpreter-radio-panel QLabel#listen-hint, QWidget#interpreter-radio-panel QLabel#listen-feedback { color:#cbd1ed; }"
@@ -119,10 +123,26 @@ public:
             "QWidget#interpreter-radio-panel QLineEdit { color:#f7f8ff; background:#151934; border:0; padding:2px; }"
             "QWidget#interpreter-radio-panel QPushButton { color:#151934; background:#f7f8ff; border:0; border-radius:3px; padding:8px; }"
             "QWidget#interpreter-radio-panel QPushButton:hover { background:#e0e6ff; }"
-            "QWidget#interpreter-radio-panel QPushButton:disabled { background:#a8b0cc; color:#434a68; }"));
-        auto *layout=new QVBoxLayout(this);
+             "QWidget#interpreter-radio-panel QPushButton:disabled { background:#a8b0cc; color:#434a68; }"
+            "QWidget#interpreter-radio-panel QPushButton#transcript-start:enabled { background:#9cf1bf; color:#151934; }"
+            "QWidget#interpreter-radio-panel QPushButton#transcript-start:enabled:hover { background:#b7f7d0; }"
+            "QWidget#interpreter-radio-panel QPushButton#transcript-stop:enabled { background:#ffafae; color:#151934; }"
+            "QWidget#interpreter-radio-panel QPushButton#transcript-stop:enabled:hover { background:#ffc8c7; }"));
+        auto *outer=new QVBoxLayout(this);
+        outer->setContentsMargins(0,0,0,0);
+        auto *scroll=new QScrollArea(this);
+        scroll->setObjectName(QStringLiteral("interpreter-panel-scroll"));
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setWidgetResizable(true);
+        scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        auto *content=new QWidget;
+        content->setObjectName(QStringLiteral("interpreter-panel-content"));
+        auto *layout=new QVBoxLayout(content);
+        layout->setSizeConstraint(QLayout::SetMinimumSize);
+        scroll->setWidget(content);
+        outer->addWidget(scroll);
         layout->setContentsMargins(17,18,17,16);
-        layout->setSpacing(8);
+        layout->setSpacing(7);
         auto *title=new QLabel(QStringLiteral("Panel de radio local"));
         title->setObjectName(QStringLiteral("radio-panel-title"));
         QFont big=title->font();big.setPointSize(18);title->setFont(big);
@@ -148,7 +168,7 @@ public:
         qr=new QLabel;
         qr->setObjectName(QStringLiteral("listen-qr"));
         qr->setAlignment(Qt::AlignCenter);
-        qr->setFixedSize(270,270);
+        qr->setFixedSize(216,216);
         qr->setAccessibleName(QStringLiteral("Código QR de escucha"));
         feedback=new QLabel;
         feedback->setObjectName(QStringLiteral("listen-feedback"));
@@ -195,6 +215,7 @@ public:
         layout->addSpacing(7);
         layout->addWidget(qr,0,Qt::AlignHCenter);layout->addWidget(link);
         layout->addWidget(hint);layout->addWidget(feedback);layout->addWidget(copy);layout->addWidget(copyIp);layout->addWidget(pin);
+        transcripts.addTo(layout, content);
         layout->addStretch();
         QObject::connect(pin,&QCheckBox::toggled,this,[this](bool enabled){
             QSettings prefs(QSettings::IniFormat,QSettings::UserScope,"OBS LAN Interpreter","Radio Dock");
@@ -235,6 +256,7 @@ public:
         char path[PATH_MAX]={};
         const bool running=lan_macos_private_dir(path,sizeof path);
         const QDir dir(running ? QFile::decodeName(path) : QString());
+        transcripts.refresh(dir, running);
         const auto phase=running ? state(dir,"radio.json").value("state").toString() : QString();
         const auto readiness=running ? state(dir,"runtime.json").value("state").toString() : QString();
         const auto speech=running ? state(dir,"model.json") : QJsonObject();
@@ -322,7 +344,7 @@ public:
             if (!nextQr.isEmpty()) {
                 QImage bitmap=QImage::fromData(nextQr,"PNG");
                 if (!bitmap.isNull() && bitmap.width()<=1024 && bitmap.height()<=1024)
-                    qr->setPixmap(QPixmap::fromImage(bitmap).scaled(270,270,Qt::KeepAspectRatio,Qt::FastTransformation));
+                    qr->setPixmap(QPixmap::fromImage(bitmap).scaled(216,216,Qt::KeepAspectRatio,Qt::FastTransformation));
             }
         }
     }
@@ -336,6 +358,18 @@ RemoveDock removeDock=nullptr;
 QPointer<QTimer> frontendPoll;
 std::atomic_bool activated{false};
 bool presented=false;
+
+// On macOS, clicking the Dock can reactivate the floating tool window alone.
+bool shouldRaiseMain(QWidget *host, QDockWidget *tool, QWidget *active,
+                     QWidget *modal, Qt::ApplicationState state)
+{
+    if (state != Qt::ApplicationActive || modal || !host || !tool ||
+        !tool->isFloating() || !tool->isVisible() || !host->isVisible() ||
+        host->isMinimized())
+        return false;
+    // Respect other OBS windows and dialogs when macOS already picked one.
+    return !active || active == host || active->window() == tool;
+}
 
 void registerDock()
 {
@@ -351,6 +385,20 @@ void registerDock()
     }
     activeDock=dock;
     removeDock=remove;
+    const QPointer<QWidget> host(static_cast<QWidget*>(main()));
+    QObject::connect(qApp,&QGuiApplication::applicationStateChanged,dock,[dock,host](Qt::ApplicationState state){
+        if (state != Qt::ApplicationActive)
+            return;
+        // Wait for Cocoa to finish deciding which window to restore.
+        QTimer::singleShot(50,dock,[dock,host]{
+            auto *tool=qobject_cast<QDockWidget*>(dock->parentWidget());
+            if (!shouldRaiseMain(host,tool,QApplication::activeWindow(),QApplication::activeModalWidget(),
+                                 QGuiApplication::applicationState()))
+                return;
+            host->raise();
+            host->activateWindow();
+        });
+    });
     if(auto *frame=qobject_cast<QDockWidget*>(dock->parentWidget())){
         QObject::connect(frame,&QDockWidget::topLevelChanged,dock,[dock](bool floating){
             if(floating)QTimer::singleShot(0,dock,[dock]{dock->applyTopmost();});
