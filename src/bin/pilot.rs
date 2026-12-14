@@ -190,6 +190,7 @@ fn handle(mut c:TcpStream,state:Broadcast,key:Option<Arc<str>>,model_status:Mode
         }else{last.seq}
     };
     c.write_all(b"HTTP/1.0 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\nretry: 1000\n: connected\n\n")?;
+    if caption.is_none(){c.write_all(b"event: heartbeat\ndata:{}\n\n")?;}
     let mut beat=Instant::now();
     let mut access_tick=Instant::now();
     let mut showing:Option<Instant>=None;
@@ -220,7 +221,9 @@ fn handle(mut c:TcpStream,state:Broadcast,key:Option<Arc<str>>,model_status:Mode
         if showing.is_some_and(|at|at.elapsed()>=CAPTION_LIFETIME){
             c.write_all(b"event: clear\ndata: {}\n\n")?;showing=None;beat=Instant::now();
         }else if beat.elapsed()>Duration::from_secs(3){
-            c.write_all(b": waiting\n\n")?;beat=Instant::now();
+            if caption.is_none(){c.write_all(b"event: heartbeat\ndata:{}\n\n")?;}
+            else{c.write_all(b": waiting\n\n")?;}
+            beat=Instant::now();
         }
         thread::sleep(Duration::from_millis(50));
     }

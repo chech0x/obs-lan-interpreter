@@ -166,6 +166,14 @@ def run(feeder, module, data, work, state_root, ip, pcm, *, offline):
             return (url,origin,query) if model.get("state")=="ready" and model.get("active")=="base" else None
         url,base,query = wait("bootstrapped radio/model",ready,process,550 if not offline else 120)
         assert state(session/"runtime.json")=="ready"
+        with opener.open(base+"/?"+query,timeout=2) as page:
+            assert b"addEventListener('heartbeat',signal)" in page.read()
+        with opener.open(base+"/stream?"+query,timeout=5) as idle:
+            assert b": connected\n" in [idle.readline() for _ in range(3)]
+            for _ in range(2):
+                assert [idle.readline() for _ in range(3)] == [b"event: heartbeat\n", b"data:{}\n", b"\n"]
+        print("Verified initial and idle heartbeats in the exact Windows ZIP.",flush=True)
+
         print("Verified authenticated IP fallback with hostname resolution disabled.", flush=True)
         client, = (state_root / "windows-runtime").glob("whisper-*/python/python.exe")
         subprocess.run([client, "-I", "-B", Path(__file__).with_name("check_windows_discovery.py"),

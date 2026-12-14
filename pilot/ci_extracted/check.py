@@ -254,6 +254,13 @@ def exercise(exe, pkg_plugin, scratch, voice, weights, *, mode="bundled", argos=
                 for endpoint in ("/", "/captions/original", "/captions/translated"):
                     with opener.open(listening + endpoint, timeout=1) as response:
                         assert response.status == 200
+                        if endpoint == "/":
+                            assert b"addEventListener('heartbeat',signal)" in response.read()
+                with opener.open(listening + "/stream" + query, timeout=5) as idle:
+                    assert b": connected\n" in [idle.readline() for _ in range(3)]
+                    for _ in range(2):
+                        assert [idle.readline() for _ in range(3)] == [b"event: heartbeat\n", b"data:{}\n", b"\n"]
+                print(f"{mode}: exact macOS PKG emits initial and idle radio heartbeats", flush=True)
                 unauthenticated = listening + "/model"
                 try:
                     opener.open(unauthenticated, timeout=1).close()

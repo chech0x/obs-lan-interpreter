@@ -32,7 +32,7 @@ progress{appearance:none;width:100%;height:.44rem;border:0;display:block;border-
 <section id="radio" class="radio" aria-label="Reproductor de radio local">
 <div class="state" role="status"><span class="dot" aria-hidden="true"></span><span id="state">Listo para escuchar</span></div>
 <div class="wave" id="wave" aria-hidden="true"></div>
-<div class="actions"><button id="play" class="primary" type="button">Escuchar</button><button id="stop" class="secondary" type="button" disabled>Detener</button></div>
+<div class="actions"><button id="play" class="primary" type="button">Escuchar</button><button id="resumeAudio" class="secondary" type="button" hidden>Reanudar audio</button><button id="stop" class="secondary" type="button" disabled>Detener</button></div>
 <div class="time"><span>Piloto local · audio de OBS</span><span id="chunks">0 paquetes</span></div>
 <p id="modelStatus" class="model" role="status" aria-live="polite">Whisper: comprobando modelo…</p>
 <section class="captions" aria-label="Textos en vivo">
@@ -50,7 +50,7 @@ progress{appearance:none;width:100%;height:.44rem;border:0;display:block;border-
 </main>
 <script>
 const $=id=>document.getElementById(id);
-const $state=$('state'), radio=$('radio'), play=$('play'), stop=$('stop');
+const $state=$('state'), radio=$('radio'), play=$('play'), stop=$('stop'), resumeAudio=$('resumeAudio');
 const languageName={es:'Español',en:'English',pt:'Português',fr:'Français',de:'Deutsch',it:'Italiano'};
 let captionSize=1.75;
 try{const saved=Number(localStorage.getItem('obs-caption-size'));if(saved>=1.25&&saved<=3.5)captionSize=saved;}catch(_){}
@@ -87,7 +87,10 @@ else $('modelStatus').textContent='';
 const lengths=[17,25,34,20,45,50,31,39,23,40,58,40,51,34,57,29,44,56,25,44,36,24,35,48,29,24,34,17,27,12,18];
 for(const [i,h] of lengths.entries()){const bar=document.createElement('i');bar.style.setProperty('--h',h+'px');bar.style.setProperty('--delay',-((i*89)%910)+'ms');$('wave').append(bar);}
 let feed=null,ctx=null,current=null,session=0,received=0,lastSeq=0;
-let pending=[], decoding=false;
+let pending=[],decoding=false,playbackEpoch=0;
+let listening=false,connected=false,watchdog=null,lastSignal=0,retryAt=0,resuming=false,audioBlocked=false;
+const SIGNAL_TIMEOUT=9500; // The radio emits a signal at least once every 3 s, even in silence.
+const RETRY_DELAY=1500;
 const MAX_PENDING=6;
 const MAX_ENCODED_AUDIO=640060;  // complete WAV, mono PCM16, <=24 kHz, <=10 s
 function audioField(packet){
@@ -95,23 +98,41 @@ function audioField(packet){
   return typeof clip==='string'&&clip.length>0&&clip.length<=MAX_ENCODED_AUDIO?clip:null;
 }
 function state(label,mode=''){$state.textContent=label;radio.classList.toggle('active',mode==='active');radio.classList.toggle('loading',mode==='loading');}
+function readyState(){
+  if(!connected)return;
+  if(audioBlocked)state('Conectado · reanuda el audio','loading');
+  else if(current)state('En vivo · reproduciendo paquete','active');
+  else state('En vivo · esperando paquete','loading');
+}
+function clearPlayback(){
+  ++playbackEpoch;pending=[];decoding=false;
+  if(current){const old=current;current=null;try{old.stop();}catch(_){}}
+}
+function discardFeed(){
+  const old=feed;
+  feed=null;connected=false;
+  old?.close();
+}
 function closeStream(mode){
-  ++session;feed?.close();feed=null;pending=[];decoding=false;
-  if(current){try{current.stop();}catch(_){}current=null;}
+  ++session;listening=false;clearTimeout(watchdog);watchdog=null;
+  discardFeed();clearPlayback();
+  resuming=false;audioBlocked=false;resumeAudio.hidden=true;
   if(ctx){ctx.close().catch(()=>{});ctx=null;}
   play.textContent=mode==='pause'?'Continuar':'Escuchar';stop.disabled=mode!=='pause';
   state(mode==='pause'?'En pausa':'Demo detenida');
   if(mode!=='pause'){received=0;$('chunks').textContent='0 paquetes';setCaption('en','Traducción','','Aquí aparecerá la traducción.');setCaption('es','Original','','Aquí aparecerá el texto original.');}
 }
 async function playNext(run,audio){
-  if(session!==run||current||decoding)return;
+  if(session!==run||!connected||current||decoding||audioBlocked||audio.state==='suspended'||audio.state==='interrupted')return;
   const packet=pending.shift();
-  if(!packet){state('En vivo · esperando paquete','loading');return;}
+  if(!packet){readyState();return;}
+  const epoch=playbackEpoch;
   decoding=true;
   try{
     const bytes=Uint8Array.from(atob(audioField(packet)),c=>c.charCodeAt(0));
     const clip=await audio.decodeAudioData(bytes.buffer);
-    if(session!==run)return;
+    if(session!==run||epoch!==playbackEpoch)return;
+    if(audioBlocked||audio.state==='suspended'||audio.state==='interrupted')return;
     const source=audio.createBufferSource();
     source.buffer=clip;source.connect(audio.destination);current=source;
     source.onended=()=>{
@@ -122,45 +143,98 @@ async function playNext(run,audio){
     received++;$('chunks').textContent=received+(received===1?' paquete':' paquetes');
     setCaption('en','Traducción',packet.target_lang||'en',packet.en);
     setCaption('es','Original',packet.source_lang||'es',packet.es);
-    state('En vivo · reproduciendo paquete','active');
-  }catch(_){if(session===run)state('Paquete no reproducible · esperando el siguiente','loading');}
+    readyState();
+  }catch(_){if(session===run&&epoch===playbackEpoch)state('Paquete no reproducible · esperando el siguiente','loading');}
   finally{
-    if(session===run){
+    if(session===run&&epoch===playbackEpoch){
       decoding=false;
       if(!current&&pending.length)void playNext(run,audio);
     }
   }
 }
-play.addEventListener('click',async ()=>{
-  if(feed||ctx){closeStream('pause');return;}
-  const Context=window.AudioContext||window.webkitAudioContext;
-  if(!Context||!window.EventSource){state('Este navegador no admite la demo.');return;}
-  const run=++session;
-  let audio;
-  try{
-    audio=ctx=new Context();
-    const kick=audio.createBufferSource();kick.buffer=audio.createBuffer(1,1,audio.sampleRate);kick.connect(audio.destination);kick.start();
-    await audio.resume();
-  }catch(_){if(session===run){closeStream('stop');state('No se pudo habilitar el audio. Intenta otra vez.');}return;}
+function setAudioBlocked(blocked){
+  audioBlocked=blocked;resumeAudio.hidden=!blocked;readyState();
+}
+async function resumePlayback(userGesture=false){
+  const audio=ctx,run=session;
+  if(!listening||!audio||(!userGesture&&resuming))return;
+  if(audio.state==='running'){setAudioBlocked(false);return;}
+  clearPlayback();
+  // Offer a gesture immediately: Safari may leave resume() pending rather than reject.
+  setAudioBlocked(true);
+  resuming=true;
+  try{await audio.resume();}catch(_){}
   if(session!==run)return;
-  play.textContent='Pausar';stop.disabled=false;state('Conectando.','loading');
-  feed=new EventSource('./stream'+location.search);
-  feed.onopen=()=>{if(session===run&&!current&&!decoding)state('En vivo · esperando paquete','loading');};
-  feed.onerror=()=>{if(session===run&&!current&&!decoding)state('Reconectando a la radio.','loading');};
-  feed.addEventListener('audio',e=>{
-    if(session!==run)return;
+  resuming=false;
+  if(audio.state==='running')setAudioBlocked(false);
+}
+function openFeed(run,reconnect){
+  if(!listening||session!==run||!ctx)return;
+  discardFeed();clearPlayback();
+  lastSignal=Date.now();
+  state(reconnect?'Reconectando…':'Conectando…','loading');
+  const connection=feed=new EventSource('./stream'+location.search);
+  const isCurrent=()=>listening&&session===run&&feed===connection;
+  function signal(){
+    if(!isCurrent())return;
+    lastSignal=Date.now();
+    if(!connected){connected=true;readyState();}
+  }
+  connection.addEventListener('heartbeat',signal);
+  connection.onerror=()=>{
+    if(!isCurrent())return;
+    // Close the browser's implicit retry first; only our watchdog may create a replacement.
+    discardFeed();clearPlayback();retryAt=Date.now()+RETRY_DELAY;
+    state('Reconectando…','loading');
+  };
+  connection.addEventListener('audio',e=>{
+    if(!isCurrent())return;
     try{
       if(typeof e.data!=='string'||e.data.length>700000)return;
       const packet=JSON.parse(e.data); const seq=Number(e.lastEventId);
       if(!Number.isSafeInteger(seq)||seq<=lastSeq||!audioField(packet)||
           typeof packet.en!=='string'||typeof packet.es!=='string')return;
-      lastSeq=seq;
-      // Keep the active phrase intact. Bound backlog instead of playing stale clips indefinitely.
-      if(pending.length>=MAX_PENDING)return;
+      signal();lastSeq=seq;
+      // Keep the active phrase intact, and never accumulate audio awaiting a user gesture.
+      if(audioBlocked||ctx.state==='suspended'||ctx.state==='interrupted'||pending.length>=MAX_PENDING)return;
       pending.push(packet);
-      void playNext(run,audio);
+      void playNext(run,ctx);
     }catch(_){}
   });
+}
+function checkConnection(){
+  if(!listening||!ctx||document.hidden)return;
+  const now=Date.now();
+  if(feed?now-lastSignal>=SIGNAL_TIMEOUT:now>=retryAt)openFeed(session,true);
+}
+function checkPeriodically(){
+  checkConnection();
+  if(listening)watchdog=setTimeout(checkPeriodically,1000);
+}
+function onReturn(){
+  if(!listening||!ctx||document.hidden)return;
+  checkConnection();
+  if(ctx.state!=='running')void resumePlayback();
+}
+document.addEventListener('visibilitychange',onReturn);
+window.addEventListener('focus',onReturn);
+window.addEventListener('pageshow',onReturn);
+window.addEventListener('online',onReturn);
+resumeAudio.addEventListener('click',()=>void resumePlayback(true));
+play.addEventListener('click',async ()=>{
+  if(listening||ctx){closeStream('pause');return;}
+  const Context=window.AudioContext||window.webkitAudioContext;
+  if(!Context||!window.EventSource){state('Este navegador no admite la demo.');return;}
+  const run=++session;
+  try{
+    ctx=new Context();
+    ctx.addEventListener?.('statechange',()=>{if(session===run&&ctx?.state==='running'&&audioBlocked)setAudioBlocked(false);});
+    const kick=ctx.createBufferSource();kick.buffer=ctx.createBuffer(1,1,ctx.sampleRate);kick.connect(ctx.destination);kick.start();
+  }catch(_){closeStream('stop');state('No se pudo habilitar el audio. Intenta otra vez.');return;}
+  listening=true;play.textContent='Pausar';stop.disabled=false;
+  openFeed(run,false);
+  watchdog=setTimeout(checkPeriodically,1000);
+  await resumePlayback(true);
 });
 stop.addEventListener('click',()=>closeStream('stop'));
 </script>
