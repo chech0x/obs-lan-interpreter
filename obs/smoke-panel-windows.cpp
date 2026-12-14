@@ -11,6 +11,7 @@
 #include <QLineEdit>
 #include <QMainWindow>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QProgressBar>
 #include <QLabel>
 #include <QPixmap>
@@ -111,6 +112,10 @@ int main(int argc, char **argv)
     if (!bitmap.save(work.filePath("qr.png"))) return 5;
     lan_windows_refresh_dock(panel);
     if (!copy->isEnabled() || link->text().isEmpty() || qr->pixmap().isNull() || !model->text().contains("Base")) return 6;
+    const auto buttonColor=[](QWidget *button){return button->grab().toImage().pixelColor(8,5);};
+    if (buttonColor(recordStart)!=QColor("#9cf1bf") || buttonColor(recordStop)!=QColor("#a8b0cc") ||
+        buttonColor(copy)!=QColor("#f7f8ff")) return 40;
+    if (qr->geometry().bottom()>=link->geometry().top()) return 41;
     if (link->text()!="http://fixture.local:8765/?key=0123456789abcdef0123456789abcdef" ||
         fallback->text()!="http://192.168.1.8:8765/?key=0123456789abcdef0123456789abcdef") return 29;
     if (!accel->text().contains("activa") || !engine->accessibleName().startsWith("Argos") ||
@@ -161,7 +166,7 @@ int main(int argc, char **argv)
     QCoreApplication::processEvents();
     if (!dock.isFloating() || !dock.isVisible() || !dock.isWindow() || dock.widget()!=panel) return 8;
     if (!dock.testAttribute(Qt::WA_ShowWithoutActivating) || dock.size()!=QSize(330,705) ||
-        qr->size()!=QSize(270,270) || !dock.windowFlags().testFlag(Qt::WindowStaysOnTopHint) ||
+        qr->size()!=QSize(216,216) || !dock.windowFlags().testFlag(Qt::WindowStaysOnTopHint) ||
         main.windowFlags().testFlag(Qt::WindowStaysOnTopHint)) return 21;
     pin->setChecked(false);
     if (dock.windowFlags().testFlag(Qt::WindowStaysOnTopHint) || !dock.isVisible()) return 22;

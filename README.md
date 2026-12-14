@@ -66,11 +66,14 @@ Sigue los mismos [pasos de instalación de macOS](#mac-apple-silicon), pero usa 
 
 ### Guardar original y traducción como texto
 
-Con el filtro activo, abre el panel flotante **OBS LAN Interpreter** y pulsa **Iniciar grabación de transcripción**. El panel indica cuándo está grabando. Pulsa **Detener grabación de transcripción** para cerrar los archivos.
+1. Con el filtro LAN Interpreter activo, abre **Paneles → OBS LAN Interpreter**. Debajo del QR están los dos botones de grabación; si la ventana está baja, desplázate hacia abajo.
+2. Pulsa **Iniciar grabación** (verde). Cuando el panel diga **Grabando texto: original y traducido**, comienza a hablar. No hace falta iniciar la grabación de audio o video de OBS ni tener un oyente conectado.
+3. Pulsa **Detener grabación** (rojo mientras está activa) y espera **Textos guardados en Documentos**. El color gris indica que ese botón no está disponible en el estado actual.
 
 - Se guardan dos archivos de texto UTF-8, por ejemplo `obs-interpreter_20261214-122543-123_original.txt` y `obs-interpreter_20261214-122543-123_traducido.txt`. Comparten prefijo y fecha/hora local de inicio.
 - Se escriben en la carpeta **Documentos** configurada por macOS o Windows (incluida una ubicación redirigida por el sistema). Cada frase final aceptada ocupa una línea en cada archivo.
-- No se guarda audio ni se suben archivos. La grabación no incluye frases anteriores a su inicio y no depende de que alguien escuche la radio. Si OBS o el motor se cierran, se conservan los textos ya escritos; inicia otra grabación para continuar.
+- Interpreter no graba audio ni envía los textos. Solo registra las frases que el motor acepta después de iniciar y antes de detener la sesión. Si cierras OBS, se conservan los textos ya escritos y puedes iniciar otra grabación al volver.
+- Si macOS pide acceso a **Documentos**, autoriza a OBS para que pueda guardar allí. En macOS, volver a OBS desde el Dock trae también la ventana principal, aunque el panel esté flotando.
 
 ## 3. Comparte la radio por QR o enlace local
 

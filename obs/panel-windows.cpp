@@ -22,6 +22,7 @@
 #include <QLineEdit>
 #include <QPointer>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QProgressBar>
 #include <QRegularExpression>
 #include <QThread>
@@ -108,14 +109,15 @@ class InterpreterDock : public QWidget {
 public:
     InterpreterDock() {
         setObjectName(QStringLiteral("interpreter-radio-panel"));
-        setMinimumSize(304,615);
+        setMinimumSize(304,360);
         setAutoFillBackground(true);
         QPalette panelPalette=palette();
         panelPalette.setColor(QPalette::Window,QColor("#151934"));
         panelPalette.setColor(QPalette::WindowText,QColor("#f7f8ff"));
         setPalette(panelPalette);
         setStyleSheet(QStringLiteral(
-            "QWidget#interpreter-radio-panel { background:#151934; color:#f7f8ff; font-family:'Segoe UI'; }"
+            "QWidget#interpreter-radio-panel, QScrollArea#interpreter-panel-scroll, QWidget#interpreter-panel-content"
+            " { background:#151934; color:#f7f8ff; }"
             "QWidget#interpreter-radio-panel QLabel { color:#f7f8ff; background:transparent; }"
             "QWidget#interpreter-radio-panel QLabel#listen-qr { background:white; border-radius:4px; }"
             "QWidget#interpreter-radio-panel QLabel#listen-hint, QWidget#interpreter-radio-panel QLabel#listen-feedback { color:#cbd1ed; }"
@@ -123,10 +125,26 @@ public:
             "QWidget#interpreter-radio-panel QLineEdit { color:#f7f8ff; background:#151934; border:0; padding:2px; }"
             "QWidget#interpreter-radio-panel QPushButton { color:#151934; background:#f7f8ff; border:0; border-radius:3px; padding:8px; }"
             "QWidget#interpreter-radio-panel QPushButton:hover { background:#e0e6ff; }"
-            "QWidget#interpreter-radio-panel QPushButton:disabled { background:#a8b0cc; color:#434a68; }"));
-        auto *layout=new QVBoxLayout(this);
+             "QWidget#interpreter-radio-panel QPushButton:disabled { background:#a8b0cc; color:#434a68; }"
+            "QWidget#interpreter-radio-panel QPushButton#transcript-start:enabled { background:#9cf1bf; color:#151934; }"
+            "QWidget#interpreter-radio-panel QPushButton#transcript-start:enabled:hover { background:#b7f7d0; }"
+            "QWidget#interpreter-radio-panel QPushButton#transcript-stop:enabled { background:#ffafae; color:#151934; }"
+            "QWidget#interpreter-radio-panel QPushButton#transcript-stop:enabled:hover { background:#ffc8c7; }"));
+        auto *outer=new QVBoxLayout(this);
+        outer->setContentsMargins(0,0,0,0);
+        auto *scroll=new QScrollArea(this);
+        scroll->setObjectName(QStringLiteral("interpreter-panel-scroll"));
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setWidgetResizable(true);
+        scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        auto *content=new QWidget;
+        content->setObjectName(QStringLiteral("interpreter-panel-content"));
+        auto *layout=new QVBoxLayout(content);
+        layout->setSizeConstraint(QLayout::SetMinimumSize);
+        scroll->setWidget(content);
+        outer->addWidget(scroll);
         layout->setContentsMargins(17,18,17,16);
-        layout->setSpacing(8);
+        layout->setSpacing(7);
         auto *title=new QLabel(QStringLiteral("Panel de radio local"));
         title->setObjectName(QStringLiteral("radio-panel-title"));
         QFont big=title->font();big.setPointSize(18);title->setFont(big);
@@ -164,7 +182,7 @@ public:
         qr=new QLabel;
         qr->setObjectName(QStringLiteral("listen-qr"));
         qr->setAlignment(Qt::AlignCenter);
-        qr->setFixedSize(270,270);
+        qr->setFixedSize(216,216);
         qr->setAccessibleName(QStringLiteral("Código QR de escucha"));
         feedback=new QLabel;
         feedback->setObjectName(QStringLiteral("listen-feedback"));
@@ -198,7 +216,7 @@ public:
         layout->addWidget(qr,0,Qt::AlignHCenter);layout->addWidget(link);
         layout->addWidget(copy);layout->addWidget(hint);layout->addWidget(fallback);
         layout->addWidget(feedback);layout->addWidget(pin);
-        transcripts.addTo(layout, this);
+        transcripts.addTo(layout, content);
         layout->addStretch();
         QObject::connect(pin,&QCheckBox::toggled,this,[this](bool enabled){
             QSettings prefs(QSettings::IniFormat,QSettings::UserScope,"OBS LAN Interpreter","Radio Dock");
@@ -300,7 +318,7 @@ public:
             if (!nextQr.isEmpty()) {
                 QImage bitmap=QImage::fromData(nextQr,"PNG");
                 if (!bitmap.isNull() && bitmap.width()<=1024 && bitmap.height()<=1024)
-                    qr->setPixmap(QPixmap::fromImage(bitmap).scaled(270,270,Qt::KeepAspectRatio,Qt::FastTransformation));
+                    qr->setPixmap(QPixmap::fromImage(bitmap).scaled(216,216,Qt::KeepAspectRatio,Qt::FastTransformation));
             }
         }
     }

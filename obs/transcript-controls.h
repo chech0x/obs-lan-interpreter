@@ -6,6 +6,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
+#include <QHBoxLayout>
 #include <QPushButton>
 #include <QSaveFile>
 #include <QStandardPaths>
@@ -59,8 +60,14 @@ public:
         start->setObjectName("transcript-start");
         stop->setObjectName("transcript-stop");
         label->setObjectName("transcript-status");
-        layout->addWidget(start);
-        layout->addWidget(stop);
+        start->setAccessibleName(start->text());
+        stop->setAccessibleName(stop->text());
+        start->setText(QStringLiteral("Iniciar grabaci\u00f3n"));
+        stop->setText(QStringLiteral("Detener grabaci\u00f3n"));
+        auto *row = new QHBoxLayout;
+        row->addWidget(start, 1);
+        row->addWidget(stop, 1);
+        layout->addLayout(row);
         layout->addWidget(label);
         buttons(false, false);
         QObject::connect(start, &QPushButton::clicked, parent, [this] { request(true); });
