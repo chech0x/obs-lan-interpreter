@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   smoke:
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 15
     env:
       OBS_LAN_MAC_TEST_ONLY: '1'
