@@ -485,7 +485,11 @@ fn wait_writable(c: &TcpStream, timeout_ms: i32) -> io::Result<bool> {
     match ready { -1=>Err(io::Error::from_raw_os_error(unsafe {WSAGetLastError()})), 0=>Ok(false), _=>Ok(true) }
 }
 const STREAM_WRITE_BUDGET:Duration=Duration::from_millis(750);
-fn write_event(c:&mut TcpStream, mut data:&[u8], budget:Duration)->io::Result<()> {
+fn write_event(c:&mut TcpStream, data:&[u8], budget:Duration)->io::Result<()> {
+    write_event_with(c,data,budget,wait_writable)
+}
+fn write_event_with<W: Write>(c: &mut W, mut data: &[u8], budget: Duration,
+    wait: impl Fn(&W, i32) -> io::Result<bool>) -> io::Result<()> {
     let deadline=Instant::now()+budget;
     while !data.is_empty() {
         let left=deadline.saturating_duration_since(Instant::now());
@@ -496,7 +500,7 @@ fn write_event(c:&mut TcpStream, mut data:&[u8], budget:Duration)->io::Result<()
             Err(e) if e.kind()==io::ErrorKind::Interrupted=>{},
             Err(e) if e.kind()==io::ErrorKind::WouldBlock=>{
                 let ms=left.as_millis().max(1).min(i32::MAX as u128) as i32;
-                match wait_writable(c,ms) {
+                match wait(c,ms) {
                     Ok(true)=>{},
                     Ok(false) if Instant::now()>=deadline=>return Err(io::ErrorKind::TimedOut.into()),
                     Ok(false)=>{},
@@ -730,45 +734,34 @@ mod event_writes {
         peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
         (sender,peer)
     }
-    #[test]
-    fn stalled_socket_times_out_and_a_fast_socket_receives_the_exact_frame() {
-        let (mut slow,unread)=pair();
-        // Windows can buffer the entire fixture on loopback. Cap both ends so this
-        // test creates real backpressure rather than relying on default buffers.
-        #[cfg(windows)]
-        {
-            use std::os::windows::io::AsRawSocket;
-            #[link(name="Ws2_32")]
-            extern "system" {
-                fn setsockopt(socket: usize, level: i32, name: i32,
-                              value: *const i32, length: i32) -> i32;
-            }
-            const SOL_SOCKET: i32 = 0xffff;
-            const SO_SNDBUF: i32 = 0x1001;
-            const SO_RCVBUF: i32 = 0x1002;
-            let buffer_bytes: i32 = 4096;
-            // SAFETY: each socket stays live and setsockopt copies the i32 value.
-            for (socket, option) in [(&slow, SO_SNDBUF), (&unread, SO_RCVBUF)] {
-                let rc = unsafe { setsockopt(socket.as_raw_socket() as usize, SOL_SOCKET,
-                    option, &buffer_bytes, std::mem::size_of::<i32>() as i32) };
-                assert_eq!(rc, 0, "could not cap the test TCP buffer");
-            }
+    struct Stalled;
+    impl Write for Stalled {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(io::ErrorKind::WouldBlock.into())
         }
-        let (mut fast,mut read)=pair();
-        let (ready,started)=mpsc::sync_channel(0);
+        fn flush(&mut self) -> io::Result<()> { Ok(()) }
+    }
+    #[test]
+    fn backpressure_times_out_and_a_fast_socket_receives_the_exact_frame() {
+        // Model a socket that stopped accepting bytes instead of betting on
+        // loopback buffer sizes, which differ across runners and OSes.
+        let (started,ready)=mpsc::sync_channel(1);
         let blocked=thread::spawn(move||{
-            let large=vec![41;16*1024*1024];
-            ready.send(()).unwrap();
-            write_event(&mut slow,&large,Duration::from_millis(200)).unwrap_err().kind()
+            write_event_with(&mut Stalled,b"pending",Duration::from_millis(200),|_,ms|{
+                let _=started.try_send(());
+                thread::sleep(Duration::from_millis(ms as u64));
+                Ok(false)
+            }).unwrap_err().kind()
         });
-        started.recv().unwrap();
+        ready.recv_timeout(Duration::from_secs(2)).unwrap();
+        let (mut fast,mut read)=pair();
+        assert!(wait_writable(&fast, 100).unwrap());
         let frame=b"id: 5\nevent: audio\ndata: packet\n\n";
         write_event(&mut fast,frame,Duration::from_millis(100)).unwrap();
         let mut output=[0;35];
         read.read_exact(&mut output[..frame.len()]).unwrap();
         assert_eq!(&output[..frame.len()],frame);
         assert_eq!(blocked.join().unwrap(),io::ErrorKind::TimedOut);
-        drop(unread);
     }
 }
 
