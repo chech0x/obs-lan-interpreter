@@ -11,6 +11,7 @@ import struct
 import subprocess
 import time
 import wave
+from uuid import uuid4
 from urllib.error import HTTPError
 from urllib.request import ProxyHandler, build_opener
 import zipfile
@@ -75,7 +76,7 @@ def fingerprint(state_root):
     return {str(p.relative_to(state_root)):(p.stat().st_size,p.stat().st_mtime_ns) for p in paths}
 
 
-def receive_packet(opener, endpoint, controls, index, engine, *, recovery_check=None):
+def receive_packet(opener, endpoint, controls, index, engine, *, recovery_check=None, transcripts=None):
     deadline=time.monotonic()+(105 if index==2 else 60)
     reconnects=0
     sent=False
@@ -95,8 +96,11 @@ def receive_packet(opener, endpoint, controls, index, engine, *, recovery_check=
                     if line.startswith(b"data: "):
                         if recovery_check is not None:
                             assert recovery_check(),"Radio changed again before returning post-recovery output"
-                        return validate_and_acknowledge(
-                            json.loads(line[6:]),engine,controls/f"packet-{index}")
+                        packet = json.loads(line[6:])
+                        audio_bytes = validate_and_acknowledge(packet, engine, controls/f"packet-{index}")
+                        if transcripts is not None:
+                            transcripts.extend((packet["es"], packet["en"]))
+                        return audio_bytes
                 raise RuntimeError(f"{engine} stream closed early")
         except ConnectionResetError as error:
             if (index!=2 or not sent or reconnects or recovery_check is None or
@@ -185,6 +189,23 @@ def run(feeder, module, data, work, state_root, ip, pcm, *, offline):
             assert exc.code==403
         else:
             raise AssertionError("Test radio must require a key")
+        documents = controls / "test-documents"
+        documents.mkdir()
+        def record(action):
+            token = uuid4().hex
+            temp = session / "transcript-fixture.new"
+            temp.write_text(json.dumps(dict(id=token, action=action, documents=str(documents.resolve()),
+                                            stamp="20261214-122543-123")), encoding="utf-8")
+            temp.replace(session / "transcript-request.json")
+            expected = "recording" if action == "start" else "idle"
+            def acknowledged():
+                reply = json.loads((session/"transcript-status.json").read_text(encoding="utf-8"))
+                if reply["id"] != token:
+                    return False
+                assert reply["state"] != "error", reply.get("detail")
+                return reply["state"] == expected
+            wait(f"transcript {action}", acknowledged, process, 8)
+
         recovered_pid=None
         def same_recovered_radio():
             return (process.poll() is None and
@@ -217,8 +238,19 @@ def run(feeder, module, data, work, state_root, ip, pcm, *, offline):
                 assert ready() == (url,base,query)
                 assert hashlib.sha256((session/"qr.png").read_bytes()).digest()==before
             print(f"{phase_name}: feeding exact synthetic PCM to {engine}",flush=True)
+            transcripts = [] if index == 1 else None
+            if transcripts is not None:
+                record("start")
             n=receive_packet(opener,base+"/stream?"+query,controls,index,engine,
-                             recovery_check=same_recovered_radio if recovered_pid else None)
+                             recovery_check=same_recovered_radio if recovered_pid else None,
+                             transcripts=transcripts)
+            if transcripts is not None:
+                record("stop")
+                for role, text in zip(("original","traducido"), transcripts, strict=True):
+                    result = documents / f"obs-interpreter_20261214-122543-123_{role}.txt"
+                    assert result.read_text(encoding="utf-8") == " ".join(text.split())+"\n"
+                assert len(list(documents.iterdir())) == 2
+                print(f"{phase_name}: separate UTF-8 original and translation verified in exact Windows ZIP", flush=True)
             print(f"{phase_name}: {engine}, verified English WAV {n} bytes",flush=True)
         assert process.wait(timeout=35)==0
         assert "0 mismatched block(s)" in log.read_text(errors="replace")
