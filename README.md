@@ -8,6 +8,12 @@
 
 El filtro copia una fuente de audio de OBS, transcribe y traduce al inglés en el equipo, y usa Piper para que el público escuche la traducción desde su celular. El audio original de OBS no cambia. Los subtítulos visuales se añaden como Fuentes de navegador.
 
+### Del filtro a la radio local
+
+![Flujo de audio: mesa o micrófono → filtro de OBS → cola en Rust → detección de voz → Whisper → Argos → Piper → radio local](docs/images/flujo-interpreter.png)
+
+El diagrama muestra la ruta con **Argos (ES → EN)**. El filtro entrega el audio original a OBS y envía una copia a una cola acotada; la captura no espera a que terminen los modelos. **Silero**, si lo activas, ayuda a detectar fragmentos con voz y a descartar los que contienen principalmente ruido o silencio antes de transcribir. No limpia ni modifica el audio original.
+
 ## 1. Instala el plugin
 
 Descarga el instalador de tu sistema desde [GitHub Releases](https://github.com/chech0x/obs-lan-interpreter/releases) y comprueba su SHA-256 con el archivo de la misma versión. Probado automáticamente con OBS Studio 33.1.0-beta1.
