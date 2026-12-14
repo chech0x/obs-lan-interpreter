@@ -5,7 +5,7 @@
 | Plataforma | Runner | Instalador |
 | --- | --- | --- |
 | Windows x64 | windows-2022 | ZIP |
-| macOS Intel | macos-15-intel | PKG |
+| macOS Intel | macos-26-intel | PKG |
 | macOS Apple Silicon | macos-26 | PKG |
 
 ## Ensayar y publicar

@@ -7,7 +7,7 @@ nor a hosted workflow.
 1. The official pywhispercpp 1.5.1 PyPI project ships macOS arm64
    wheels, not Intel; do not on-demand compile on the operator's Mac, fall
    back to an older incompatible API or trust a third-party wheel. Keep the
-   native macos-15-intel CPU-only build with exact official sdist and build-tool
+   native macos-26-intel CPU-only build with exact official sdist and build-tool
    lock checked in, no Rosetta. Build offline once all input hashes pass.
 2. Reuse the exact same-run checked wheel and complete PyPI sdist, with SHA-256
    5df897e5dd9d9f16804fc937bd85b9f5880a0b29a55f8843585e0e03d76195e5.

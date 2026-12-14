@@ -9,7 +9,7 @@ from release import ReleaseError, release_version, sha256
 
 TARGETS = {
     "windows-x64": ("zip", "windows-2022"),
-    "macos-x86_64": ("pkg", "macos-15-intel"),
+    "macos-x86_64": ("pkg", "macos-26-intel"),
     "macos-arm64": ("pkg", "macos-26"),
 }
 PROOFS = {"architecture", "package-extracted", "libobs-load", "dock-lifecycle",
