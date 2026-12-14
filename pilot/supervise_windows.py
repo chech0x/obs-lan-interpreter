@@ -274,21 +274,33 @@ def live(args):
             observer=threading.Thread(target=argos_monitor,args=(work,optional,stop),
                                       kwargs={"fixture":fixture},daemon=True)
             observer.start()
-        def write_listener(url, qr_path):
-            qrcode.make(url).save(qr_path)
-            with contextlib.suppress(OSError):
-                public_qr=work/"qr-public.new.png"
-                qrcode.make(url.split("?",1)[0]).save(public_qr)
-                public_qr.replace(work/"qr-public.png")
-            partial = work / "listen-url.new"
-            partial.write_text(url + "\n", encoding="ascii")
-            partial.replace(work / "listen-url")
+        def register_service():
+            from zeroconf import Error, IPVersion, ServiceInfo, Zeroconf
+
+            # Publish only the chosen LAN interface. The session key stays in
+            # the private link and QR, never in multicast records.
+            kind = "_http._tcp.local."
+            service = ServiceInfo(kind, f"OBS LAN Interpreter ({host[:42]}).{kind}",
+                                  server=f"{host}.local.", port=http,
+                                  addresses=[socket.inet_aton(ip)], properties={"path": "/"})
+            resources = contextlib.ExitStack()
+            try:
+                zc = Zeroconf(interfaces=[ip], ip_version=IPVersion.V4Only)
+                resources.callback(zc.close)
+                zc.register_service(service, allow_name_change=True)
+                resources.callback(zc.unregister_service, service)
+            except (OSError, Error) as error:
+                resources.close()
+                print(f"mDNS registration failed: {type(error).__name__}", file=sys.stderr, flush=True)
+                return None
+            return resources.close
+
         try:
             run(work,host,ip,key,optional[0] if optional else None,runtime/"pilot.exe",Path(sys.executable),
                 Path(__file__).with_name("worker_macos.py"),models,voice,stop.is_set,launch,
-                local_transport_check,lambda radio: radio.stop(),write_listener,
-                os.startfile,stop.wait,pcm_wav=True,external_links=links,pcm_port=pcm,panel_links=False,
-                announce=False,argos_dynamic=True)
+                local_transport_check,lambda radio: radio.stop(),lambda url, path: qrcode.make(url).save(path),
+                os.startfile,stop.wait,pcm_wav=True,external_links=links,pcm_port=pcm,
+                announce=not fixture,register_service=register_service,argos_dynamic=True)
         finally:
             stop.set()
             if observer is not None:
@@ -296,10 +308,7 @@ def live(args):
             (work/"argos-ready").unlink(missing_ok=True)
             (work/"argos-overlay").unlink(missing_ok=True)
             (work/"test-url").unlink(missing_ok=True)
-            (work/"listen-url").unlink(missing_ok=True)
-            (work/"listen-url.new").unlink(missing_ok=True)
-            (work/"qr-public.png").unlink(missing_ok=True)
-            (work/"qr-public.new.png").unlink(missing_ok=True)
+
 
 
 

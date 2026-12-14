@@ -1,3 +1,4 @@
+#include "panel-activity-labels.h"
 #include "panel-windows.h"
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -43,7 +44,7 @@ QJsonObject state(const QDir &dir, const QString &name)
     return QJsonDocument::fromJson(readBounded(dir,name,4096)).object();
 }
 
-QString validatedLink(const QByteArray &data)
+QString validatedIpLink(const QByteArray &data)
 {
     const auto text=QString::fromLatin1(data).trimmed();
     static const QRegularExpression pattern(
@@ -60,6 +61,17 @@ QString validatedLink(const QByteArray &data)
         (oct[0]==192 && oct[1]==168))) return {};
     int port=match.captured(5).toInt();
     return port>=1 && port<=65535 && QUrl(text).isValid() ? text : QString();
+}
+
+QString validatedLink(const QByteArray &data)
+{
+    const auto text=QString::fromLatin1(data).trimmed();
+    static const QRegularExpression local(
+        R"(^http://[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.local:([0-9]{1,5})/\?key=[0-9a-f]{32}$)");
+    const auto match=local.match(text);
+    if (!match.hasMatch()) return validatedIpLink(data);
+    const int port=match.captured(1).toInt();
+    return port>=1 && port<=65535 ? text : QString();
 }
 
 bool publicRadio(const QDir &directory)
@@ -81,8 +93,8 @@ QString modelName(const QString &active)
 }
 
 class InterpreterDock : public QWidget {
-    QLabel *radio, *model, *qr, *feedback;
-    QLineEdit *link;
+    QLabel *radio, *model, *acceleration, *translator, *silero, *qr, *feedback;
+    QLineEdit *link, *fallback;
     QPushButton *copy;
     QCheckBox *pin;
     QTimer timer;
@@ -91,7 +103,7 @@ class InterpreterDock : public QWidget {
 public:
     InterpreterDock() {
         setObjectName(QStringLiteral("interpreter-radio-panel"));
-        setMinimumSize(304,550);
+        setMinimumSize(304,615);
         setAutoFillBackground(true);
         QPalette panelPalette=palette();
         panelPalette.setColor(QPalette::Window,QColor("#151934"));
@@ -121,6 +133,17 @@ public:
         model->setObjectName(QStringLiteral("listen-model"));
         QFont modelFont=model->font();modelFont.setPointSize(12);model->setFont(modelFont);
         model->setWordWrap(true);
+        acceleration=new QLabel;
+        acceleration->setObjectName(QStringLiteral("listen-acceleration"));
+        translator=new QLabel;
+        translator->setObjectName(QStringLiteral("listen-translator"));
+        silero=new QLabel;
+        silero->setObjectName(QStringLiteral("listen-silero"));
+        for (auto *label : {acceleration,translator,silero}) {
+            label->setWordWrap(true);
+            label->setTextFormat(Qt::PlainText);
+            label->setAlignment(Qt::AlignCenter);
+        }
         qr=new QLabel;
         qr->setObjectName(QStringLiteral("listen-qr"));
         qr->setAlignment(Qt::AlignCenter);
@@ -129,13 +152,18 @@ public:
         feedback=new QLabel;
         feedback->setObjectName(QStringLiteral("listen-feedback"));
         feedback->setWordWrap(true);
-        auto *hint=new QLabel(QStringLiteral("Escanea el QR desde la misma red Wi-Fi."));
+        auto *hint=new QLabel(QStringLiteral("Si .local no abre, usa el respaldo por IP."));
         hint->setObjectName(QStringLiteral("listen-hint"));hint->setWordWrap(true);
         link=new QLineEdit;
         link->setObjectName(QStringLiteral("listen-link"));
-        link->setAccessibleName(QStringLiteral("Enlace de escucha por IP"));
+        link->setAccessibleName(QStringLiteral("Enlace principal de escucha"));
         link->setAlignment(Qt::AlignCenter);
         link->setReadOnly(true);
+        fallback=new QLineEdit;
+        fallback->setObjectName(QStringLiteral("listen-ip"));
+        fallback->setAccessibleName(QStringLiteral("Enlace de respaldo por IP"));
+        fallback->setAlignment(Qt::AlignCenter);
+        fallback->setReadOnly(true);
         copy=new QPushButton(QStringLiteral("Copiar enlace de escucha"));
         copy->setObjectName(QStringLiteral("listen-copy"));
         copy->setMinimumHeight(33);
@@ -147,9 +175,11 @@ public:
             entry->setTextFormat(Qt::PlainText);entry->setAlignment(Qt::AlignCenter);
         }
         layout->addWidget(title);layout->addWidget(radio);layout->addWidget(model);
+        layout->addWidget(acceleration);layout->addWidget(translator);layout->addWidget(silero);
         layout->addSpacing(7);
         layout->addWidget(qr,0,Qt::AlignHCenter);layout->addWidget(link);
-        layout->addWidget(hint);layout->addWidget(feedback);layout->addWidget(copy);layout->addWidget(pin);
+        layout->addWidget(copy);layout->addWidget(hint);layout->addWidget(fallback);
+        layout->addWidget(feedback);layout->addWidget(pin);
         layout->addStretch();
         QObject::connect(pin,&QCheckBox::toggled,this,[this](bool enabled){
             QSettings prefs(QSettings::IniFormat,QSettings::UserScope,"OBS LAN Interpreter","Radio Dock");
@@ -168,7 +198,7 @@ public:
         refresh();
     }
 
-    QSize sizeHint() const override { return QSize(310,585); }
+    QSize sizeHint() const override { return QSize(330,680); }
     void applyTopmost(){
         auto *dock=qobject_cast<QDockWidget*>(parentWidget());
         if(!dock||!dock->isFloating()||dock->windowFlags().testFlag(Qt::WindowStaysOnTopHint)==pin->isChecked())return;
@@ -186,9 +216,25 @@ public:
         const auto phase=running ? state(dir,"radio.json").value("state").toString() : QString();
         const auto readiness=running ? state(dir,"runtime.json").value("state").toString() : QString();
         const auto speech=running ? state(dir,"model.json") : QJsonObject();
-        model->setText(modelName(speech.value("active").toString()).isEmpty()
-            ? QStringLiteral("Whisper: aún no hay un modelo activo")
-            : QStringLiteral("Whisper %1 cargado").arg(modelName(speech.value("active").toString())));
+        const auto worker=running ? state(dir,"worker-status.json") : QJsonObject();
+        const auto prefs=running ? state(dir,"settings.json") : QJsonObject();
+        const auto rows=InterpreterStatus::describe(phase=="ready",speech,worker,prefs);
+        InterpreterStatus::apply(acceleration,rows.acceleration);
+        InterpreterStatus::apply(translator,rows.translator);
+        InterpreterStatus::apply(silero,rows.noise);
+        const auto currentModel=modelName(speech.value("active").toString());
+        const auto waitingModel=modelName(speech.value("model").toString());
+        const auto modelPhase=speech.value("state").toString();
+        if (modelPhase=="loading" && !waitingModel.isEmpty())
+            model->setText(QStringLiteral("Cargando Whisper %1…").arg(waitingModel));
+        else if (modelPhase=="downloading" && !waitingModel.isEmpty())
+            model->setText(currentModel.isEmpty()
+                ? QStringLiteral("Descargando Whisper %1…").arg(waitingModel)
+                : QStringLiteral("Whisper %1 activo · descargando %2").arg(currentModel,waitingModel));
+        else
+            model->setText(currentModel.isEmpty()
+                ? QStringLiteral("Whisper: aún no hay un modelo activo")
+                : QStringLiteral("Whisper %1 activo").arg(currentModel));
         if (phase=="ready") radio->setText(QStringLiteral("Radio activa"));
         else if (phase=="recovering") radio->setText(QStringLiteral("Radio: reconectando en el mismo enlace"));
         else if (phase=="occupied") radio->setText(QStringLiteral("Radio: puerto ocupado"));
@@ -206,6 +252,9 @@ public:
         const bool publicLink=publicRadio(dir);
         QString nextLink=phase=="ready" ? validatedLink(readBounded(dir,"listen-url",512)) : QString();
         if (publicLink && !nextLink.isEmpty()) nextLink.truncate(nextLink.indexOf('?'));
+        QString ipLink=phase=="ready" ? validatedIpLink(readBounded(dir,"listen-ip",512)) : QString();
+        if (publicLink && !ipLink.isEmpty()) ipLink.truncate(ipLink.indexOf('?'));
+        if (ipLink!=fallback->text()) fallback->setText(ipLink);
         if (nextLink != currentLink) {
             currentLink=nextLink;
             link->setText(currentLink);
@@ -274,7 +323,7 @@ bool lan_windows_present_once(QWidget *widget,bool activated,bool &wasShown)
     frame->setFloating(true);
     auto *panel=static_cast<InterpreterDock*>(widget);
     panel->applyTopmost();
-    frame->resize(310,625);
+    frame->resize(330,705);
     frame->show();
     return true;
 }

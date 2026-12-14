@@ -4,6 +4,7 @@ import base64
 import io
 import json
 import os
+import platform
 import struct
 import threading
 import subprocess
@@ -11,9 +12,11 @@ import sys
 import wave
 from pathlib import Path
 
-from settings_contract import configure_cpu_whisper, model_selection, settings
+from settings_contract import configure_cpu_whisper, metal_allowed, model_selection, settings
 
-configure_cpu_whisper(sys.platform, os.environ)
+USE_METAL = metal_allowed(sys.platform, platform.machine(), os.environ)
+if not USE_METAL:
+    configure_cpu_whisper(sys.platform, os.environ)
 
 import numpy as np
 from piper_tts import PiperVoice
@@ -21,12 +24,13 @@ from pywhispercpp.model import Model
 
 from worker import read_exact
 from mac_assets import FILES, fetch_one
-from mac_model_state import Coordinator, publish_to
+from mac_model_state import Coordinator, publish_to, publish_worker_to
 from mac_translation import translate
 from native_argos import ready_for_worker
 from argos_overlay import activate
 from wav_packet import PcmWavLimitError, wav_packet
 from speech_gate import analyze, confidence_from_segments, reject_text
+from silero_gate import OptionalVeto
 
 MODELS = ("base", "small", "small-q5_1", "medium-q5_0", "large-v3-q5_0")
 
@@ -46,6 +50,36 @@ def trace_stage(enabled, frame, stage, **metrics):
               file=sys.stderr, flush=True)
 
 
+def whisper_model(weights, gpu):
+    return Model(str(weights), n_threads=min(6, os.cpu_count() or 4),
+                 print_progress=False, print_realtime=False, print_timestamps=False,
+                 no_context=True, context_params={"use_gpu": gpu})
+
+
+def probe_metal(weights, *, launch=subprocess.run):
+    try:
+        result = launch([sys.executable, "-E", "-s", "-B", str(Path(__file__).resolve()),
+                         "--metal-probe", str(weights)], stdout=subprocess.DEVNULL,
+                        stderr=subprocess.PIPE, timeout=30, check=False)
+        return result.returncode == 0 and b"using MTL" in result.stderr
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def load_whisper(weights, *, allow, probe=probe_metal, factory=whisper_model,
+                 report=lambda value: print(f"mac speech worker: Whisper backend {value}", file=sys.stderr, flush=True)):
+    if allow and probe(weights):
+        try:
+            model = factory(weights, True)
+        except Exception:
+            pass
+        else:
+            report("Metal")
+            return model
+    report("CPU")
+    return factory(weights, False)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--models", required=True, type=Path)
@@ -55,24 +89,36 @@ def main():
     path = os.environ.get("OBS_LAN_PILOT_SETTINGS")
     argos_assets = os.environ.get("OBS_LAN_MAC_ARGOS")
     argos_marker = os.environ.get("OBS_LAN_MAC_ARGOS_READY")
+    silero_asset = Path(__file__).resolve().parent.parent / "filters" / "silero-vad.onnx"
     def config():
         return settings(path, "", models=MODELS, default_model=args.default_model,
-                        allow_argos=ready_for_worker(argos_assets, argos_marker))
+                        allow_argos=ready_for_worker(argos_assets, argos_marker),
+                        allow_silero=silero_asset.is_file())
 
     def selection():
         return model_selection(path, MODELS, args.default_model)
 
+    actual_backend = None
+    def report_backend(label):
+        nonlocal actual_backend
+        actual_backend = label.lower()
+        print(f"mac speech worker: Whisper backend {label}", file=sys.stderr, flush=True)
+
     def load(weights):
-        return Model(str(weights), n_threads=min(6, os.cpu_count() or 4),
-                     print_progress=False, print_realtime=False,
-                     print_timestamps=False, no_context=True,
-                     context_params={"use_gpu": False})
+        return load_whisper(weights, allow=USE_METAL,
+                            report=report_backend)
     def fetch(name, progress, current):
         filename = f"ggml-{name}.bin"
         return fetch_one(args.models, filename, FILES[filename], progress=progress, current=current)
-    coordinator = Coordinator(selection, fetch, load,
-                              publish_to(os.environ.get("OBS_LAN_PILOT_MODEL_STATE")))
+    state_path = os.environ.get("OBS_LAN_PILOT_MODEL_STATE")
+    coordinator = Coordinator(selection, fetch, load, publish_to(state_path, lambda: actual_backend))
+    publish_worker = publish_worker_to(state_path)
+    publish_worker(engine="", silero="off" if silero_asset.is_file() else "unavailable")
+    last_engine = None
     voice = PiperVoice.load(args.voice)
+    silero = None
+    silero_target = None
+    lab_override = os.environ.get("OBS_LAN_MAC_SILERO_MODEL")
     argos = None
     def run_argos(original):
         nonlocal argos
@@ -106,6 +152,9 @@ def main():
         try:
             c = config()
             engine = c.get("translation_engine", "whisper")
+            if engine != last_engine:
+                publish_worker(engine="")
+                last_engine = engine
             trace_stage(trace, frame, "engine", engine=engine)
             pcm_bytes = pcm(data)
             speech = analyze(pcm_bytes)
@@ -113,6 +162,19 @@ def main():
                 trace_stage(trace, frame, "acoustic-rejected", reason=speech.reason)
                 print("{}", flush=True)
                 continue
+            desired = lab_override or (str(silero_asset) if c.get("experimental_silero") else None)
+            if desired != silero_target:
+                silero_target = desired
+                silero = OptionalVeto(desired, lambda detail: print(detail, file=sys.stderr, flush=True)) if desired else None
+            if silero is not None:
+                keep = silero.passes(pcm_bytes)
+                publish_worker(silero="active" if silero.detector is not None else "unavailable")
+                if not keep:
+                    trace_stage(trace, frame, "acoustic-rejected", reason="silero")
+                    print("{}", flush=True)
+                    continue
+            else:
+                publish_worker(silero="off" if silero_asset.is_file() else "unavailable")
             audio = np.frombuffer(pcm_bytes, dtype="<i2").astype(np.float32) / 32768
             common = dict(language=c["source"], initial_prompt=c["hint"],
                           no_context=True, no_timestamps=True, suppress_nst=True, temperature_inc=0.)
@@ -162,6 +224,7 @@ def main():
                     raise ValueError("empty synthesized audio")
                 clip = {"mp3": base64.b64encode(mp3).decode("ascii")}
             trace_stage(trace, frame, "worker-output")
+            publish_worker(engine=engine)
             print(json.dumps(dict(es=original, en=translated, source_lang=c["source"] if c["source"] != "auto" else "und",
                                   target_lang="en", translation_engine=engine, **clip)), flush=True)
         except PcmWavLimitError as exc:
@@ -175,4 +238,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) == 3 and sys.argv[1] == "--metal-probe":
+        whisper_model(Path(sys.argv[2]), True).transcribe(
+            np.zeros(16000, dtype=np.float32), language="es")
+    else:
+        main()

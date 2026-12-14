@@ -14,6 +14,7 @@ import wave
 from urllib.error import HTTPError
 from urllib.request import ProxyHandler, build_opener
 import zipfile
+from unittest.mock import patch
 
 from windows_thin_package import verify_zip
 from windows_product_watchdog import WindowsProcesses
@@ -145,14 +146,38 @@ def run(feeder, module, data, work, state_root, ip, pcm, *, offline):
             if not 0 <= int(time.time()) - beat <= 3:
                 return None
             url = (session/"listen-url").read_text().strip()
-            if not re.fullmatch(re.escape(f"http://{ip}:{PORT}/?key=")+r"[0-9a-f]{32}",url):
-                raise RuntimeError("Unexpected listening capability")
-            origin,query=url.split("/?",1)
-            with opener.open(origin+"/model?"+query,timeout=1) as r:
-                model=json.load(r)
+            host = socket.gethostname().split(".", 1)[0]
+            if not re.fullmatch(re.escape(f"http://{host}.local:{PORT}/?key=")+r"[0-9a-f]{32}",url):
+                raise RuntimeError("Unexpected primary listening capability")
+            query = url.split("/?", 1)[1]
+            fallback = (session/"listen-ip").read_text(encoding="ascii").strip()
+            if fallback != f"http://{ip}:{PORT}/?{query}":
+                raise RuntimeError("IP fallback differs in address, port or capability")
+            origin = fallback.split("/?", 1)[0]
+            # The independent fallback must work even with .local unavailable.
+            resolve = socket.getaddrinfo
+            def numeric_only(host, *args, **kwargs):
+                if host != ip:
+                    raise socket.gaierror("Name resolution disabled by fallback test")
+                return resolve(host, *args, **kwargs)
+            with patch.object(socket, "getaddrinfo", numeric_only):
+                with opener.open(origin+"/model?"+query,timeout=1) as r:
+                    model=json.load(r)
             return (url,origin,query) if model.get("state")=="ready" and model.get("active")=="base" else None
         url,base,query = wait("bootstrapped radio/model",ready,process,550 if not offline else 120)
         assert state(session/"runtime.json")=="ready"
+        with opener.open(base+"/?"+query,timeout=2) as page:
+            assert b"addEventListener('heartbeat',signal)" in page.read()
+        with opener.open(base+"/stream?"+query,timeout=5) as idle:
+            assert b": connected\n" in [idle.readline() for _ in range(3)]
+            for _ in range(2):
+                assert [idle.readline() for _ in range(3)] == [b"event: heartbeat\n", b"data:{}\n", b"\n"]
+        print("Verified initial and idle heartbeats in the exact Windows ZIP.",flush=True)
+
+        print("Verified authenticated IP fallback with hostname resolution disabled.", flush=True)
+        client, = (state_root / "windows-runtime").glob("whisper-*/python/python.exe")
+        subprocess.run([client, "-I", "-B", Path(__file__).with_name("check_windows_discovery.py"),
+                        session, ip], check=True, timeout=35)
         before = hashlib.sha256((session/"qr.png").read_bytes()).digest()
         try:
             opener.open(base+"/stream",timeout=2).close()
@@ -199,7 +224,7 @@ def run(feeder, module, data, work, state_root, ip, pcm, *, offline):
         assert "0 mismatched block(s)" in log.read_text(errors="replace")
         assert "OBS settings selected Argos ES to EN" in log.read_text(errors="replace")
         assert state(session/"radio.json")=="stopped"
-        assert not any((session/n).exists() for n in ("listen-url","qr.png","qr-public.png","ready","argos-ready"))
+        assert not any((session/n).exists() for n in ("listen-url","listen-ip","qr.png","qr-public.png","ready","argos-ready"))
         require_idle(ip)
         print(f"{phase_name}: stable QR while switching engines; original PCM intact and owned ports released",flush=True)
     except Exception:

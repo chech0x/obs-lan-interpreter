@@ -14,7 +14,7 @@ INTEL_RUNTIME_FILES = {
     "bootstrap/README.md", "bootstrap/x86_64-wav-runtime.lock", "bootstrap/x86_64-argos-extra.lock",
     "bootstrap/intel-wheel/wheel.sha256", f"bootstrap/intel-wheel/{WHEEL}",
 } | {"scripts/" + name for name in (
-    "worker_macos.py", "worker.py", "settings_contract.py", "speech_gate.py",
+    "worker_macos.py", "worker.py", "settings_contract.py", "speech_gate.py", "silero_gate.py",
     "mac_assets.py", "mac_translation.py", "mac_argos.py", "argos_assets.py",
     "mac_model_state.py", "supervise_macos.py", "native_voice.py", "native_argos.py",
     "argos_overlay.py", "wav_packet.py", "MACOS-NOTICES.md",
@@ -54,7 +54,7 @@ def verify(expanded, version, *, thin=False, arch="arm64"):
     runtime = plugin / "Contents/Resources/native-runtime"
     components = ("bootstrap-owner", "bootstrap/runtime-bootstrap.sh", "bootstrap/bootstrap_lib.sh",
                   f"bootstrap/{arch}-wav-runtime.lock") if thin else ("python/bin/python3.12",)
-    for relative in (*components, "pilot", "scripts/native_voice.py",
+    for relative in (*components, "pilot", "scripts/silero_gate.py", "scripts/native_voice.py",
                      "scripts/supervise_macos.py", "scripts/worker_macos.py", "scripts/native_argos.py", "scripts/argos_overlay.py"):
         assert (runtime / relative).is_file(), f"Missing relocatable payload: {relative}"
     if thin:

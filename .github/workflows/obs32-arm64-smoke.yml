@@ -1,0 +1,29 @@
+name: Interpreter OBS 32 Apple Silicon capture smoke
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/obs32-arm64-smoke.yml'
+      - 'obs/**'
+      - 'scripts/fetch_obs.py'
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: macos-26
+    timeout-minutes: 15
+    env:
+      OBS_LAN_MAC_TEST_ONLY: '1'
+      OBS_LAN_MAC_OBS_PROFILE: macos-arm64-obs32
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Compile and load capture filter using official OBS 32.0.4
+        run: bash obs/package-macos.sh arm64 0.0.1-obs32-smoke

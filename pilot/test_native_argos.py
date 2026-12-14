@@ -21,6 +21,7 @@ class Argos(unittest.TestCase):
         self.launches = []
         self.retired = []
         self.states = []
+        self.progress = []
         self.t = 0
 
     def run_fake(self, after_wait, poll, valid, *, stop=lambda: False, wall_timeout=2.):
@@ -33,6 +34,7 @@ class Argos(unittest.TestCase):
         maintain(self.root, self.model, stop, launch, self.retired.append, wait,
                  lambda _, state: self.states.append(state), validate=lambda _: valid(),
                  clock=lambda: self.t, timeout=.4, wall_timeout=wall_timeout,
+                 publish_progress=self.progress.append,
                  read_progress=lambda stage: int((stage / "progress").read_text())
                  if (stage / "progress").exists() else 0)
 
@@ -83,6 +85,17 @@ class Argos(unittest.TestCase):
                       lambda: self.t > .8, stop=lambda: self.t > 1.5)
         self.assertEqual(self.states[-1], "ready")
         self.assertTrue(self.marker.exists())
+        self.assertTrue(any(x > 0 for x in self.progress))
+
+    def test_download_progress_payload_and_bounds(self):
+        path = self.root / "progress"
+        for value, expected in (("download-1:142604415", {"phase":"download-1","bytes":142604415,
+                                                         "total":285208831}),
+                                ("extracting:0", {"phase":"extracting","bytes":0,"total":0}),
+                                ("download-2:285208832", None), ("unknown:50", None),
+                                ("download-1:-1", None)):
+            path.write_text(value)
+            self.assertEqual(native_argos.read_stage_progress(self.root), expected)
 
     def test_owner_closes_during_download(self):
         self.request.touch()

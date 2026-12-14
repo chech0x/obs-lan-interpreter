@@ -43,9 +43,19 @@ fi
 [[ "$asset_version" =~ ^[0-9][A-Za-z0-9._-]{0,128}$ ]] || exit 2
 # Apple bundle/package metadata uses a numeric marketing version, not a suffix.
 marketing_version="$(printf '%s\n' "$asset_version" | grep -oE '^[0-9]+\.[0-9]+\.[0-9]+')"
-version="$(python3 -c 'import json; print(json.load(open("obs/buildspec.json"))["version"])')"
-archive="$(python3 scripts/fetch_obs.py source)"
-dmg="$(python3 scripts/fetch_obs.py "macos-$arch")"
+obs_profile="${OBS_LAN_MAC_OBS_PROFILE:-default}"
+if [[ "$obs_profile" != default ]]; then
+    [[ "$obs_profile" == macos-arm64-obs32 && "$arch" == arm64 &&
+       "${OBS_LAN_MAC_TEST_ONLY:-0}" == 1 && "$native_pkg_smoke" == 0 &&
+       "$thin_pkg" == 0 && -z "$native_payload" ]] || {
+        echo 'OBS 32 profile is for Apple Silicon capture smoke tests only.' >&2
+        exit 6
+    }
+fi
+fetch_obs() { python3 scripts/fetch_obs.py --profile "$obs_profile" "$@"; }
+version="$(fetch_obs version)"
+archive="$(fetch_obs source)"
+dmg="$(fetch_obs "macos-$arch")"
 work="$(mktemp -d "${RUNNER_TEMP:-/tmp}/obs-lan-macos.XXXXXXXX")"
 mount="$work/volume"
 mounted=0
@@ -58,7 +68,7 @@ mkdir -p "$mount" "$work/source"
 top="obs-studio-$version-sources"
 tar -xzf "$archive" -C "$work/source" "$top/libobs"
 # Match the prebuilt dependencies pinned in OBS's own CMakePresets.json.
-deps="$(python3 scripts/fetch_obs.py macos-deps)"
+deps="$(fetch_obs macos-deps)"
 mkdir -p "$work/deps"
 tar -xJf "$deps" -C "$work/deps"
 simde_header="$(find "$work/deps" -type f -path '*/simde/x86/sse2.h' -print -quit)"
@@ -134,7 +144,7 @@ if [[ -n "$native_payload" || "$thin_pkg" == 1 ]]; then
         ditto "$native_payload" "$native"
     fi
     mkdir -p "$native/scripts"
-    cp pilot/{worker_macos.py,worker.py,settings_contract.py,speech_gate.py,mac_assets.py,mac_translation.py,mac_argos.py,argos_assets.py,mac_model_state.py,supervise_macos.py,native_voice.py,native_argos.py,argos_overlay.py,wav_packet.py,MACOS-NOTICES.md} "$native/scripts/"
+    cp pilot/{worker_macos.py,worker.py,settings_contract.py,speech_gate.py,silero_gate.py,mac_assets.py,mac_translation.py,mac_argos.py,argos_assets.py,mac_model_state.py,supervise_macos.py,native_voice.py,native_argos.py,argos_overlay.py,wav_packet.py,MACOS-NOTICES.md} "$native/scripts/"
     lipo "$native/pilot" -verify_arch "$arch"
     if [[ "$thin_pkg" != 1 ]]; then
     [[ -x "$native/python/bin/python3.12" ]]
@@ -174,7 +184,7 @@ fi
 qt_ids=()
 if [[ "$thin_pkg" == 1 ]]; then
     # Headers come from the version-matched upstream SDK; links come only from the host app.
-    qt_archive="$(python3 scripts/fetch_obs.py macos-qt6)"
+    qt_archive="$(fetch_obs macos-qt6)"
     mkdir -p "$work/qt-sdk"
     tar -xJf "$qt_archive" -C "$work/qt-sdk"
     qt_core="$(find "$work/qt-sdk" -type d -name QtCore.framework -print -quit)"

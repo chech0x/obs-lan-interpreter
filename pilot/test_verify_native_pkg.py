@@ -26,11 +26,16 @@ class PackageLayout(unittest.TestCase):
         (self.plugin / "Contents/Info.plist").write_bytes(plistlib.dumps(dict(
             CFBundleIdentifier=IDENTIFIER, CFBundleExecutable="obs-lan-interpreter",
             CFBundleShortVersionString="0.0.1", CFBundleVersion="0.0.1", CFBundlePackageType="BNDL")))
-        for name in ("python/bin/python3.12", "pilot", "scripts/native_voice.py",
+        for name in ("python/bin/python3.12", "pilot", "scripts/silero_gate.py", "scripts/native_voice.py",
                      "scripts/supervise_macos.py", "scripts/worker_macos.py", "scripts/native_argos.py", "scripts/argos_overlay.py"):
             path = self.runtime / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.touch()
+
+    def test_missing_worker_dependency_rejected(self):
+        (self.runtime / "scripts/silero_gate.py").unlink()
+        with self.assertRaisesRegex(AssertionError, "scripts/silero_gate.py"):
+            verify(self.expanded, "0.0.1")
 
     def make_thin(self):
         (self.runtime / "python/bin/python3.12").unlink()

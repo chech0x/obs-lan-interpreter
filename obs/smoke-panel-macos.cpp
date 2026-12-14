@@ -1,4 +1,5 @@
 #include <QApplication>
+#include "panel-activity-labels.h"
 #include <QCheckBox>
 #include <QEventLoop>
 #include <QLabel>
@@ -8,6 +9,7 @@
 #include <QMainWindow>
 #include <QPointer>
 #include <QPushButton>
+#include <QProgressBar>
 #include <cstdio>
 #include <cstring>
 namespace { QMainWindow *window; QPointer<QDockWidget> owned; unsigned removed; }
@@ -41,8 +43,25 @@ int main(int argc,char **argv) {
     if (obs_open_module(&module,argv[1],argv[2]) || !obs_init_module(module)) return 4;
     QPointer<QDockWidget> dock=window->findChild<QDockWidget*>("obs_lan_interpreter_radio");
     if (!dock || !dock->widget()) return 5;
+    for (const char* id : {"listen-acceleration","listen-translator","listen-silero"}) {
+        auto *label = dock->findChild<QLabel*>(id);
+        if (!label || label->accessibleName().isEmpty() || label->toolTip().isEmpty()) return 15;
+    }
+    const auto waiting=InterpreterStatus::describe(false,{}, {}, {});
+    if (waiting.acceleration.text.contains("activa") || !waiting.noise.text.contains("desactivado")) return 16;
+    const auto active=InterpreterStatus::describe(true,{{"backend","metal"},{"active","base"}},{{"engine","argos"},{"silero","active"}},{{"translation_engine","argos"},{"experimental_silero",true}});
+    if (!active.acceleration.text.contains("activa") || !active.translator.text.startsWith("Argos") ||
+        !active.noise.text.endsWith("activo")) return 17;
+    const auto fallback=InterpreterStatus::describe(true,{{"backend","cpu"},{"active","base"}},{{"engine","whisper"},{"silero","unavailable"}},{{"translation_engine","argos"}});
+    if (!fallback.acceleration.text.contains("procesador") || !fallback.translator.text.startsWith("Whisper") ||
+        !fallback.noise.text.endsWith("no disponible")) return 18;
+    const auto cuda=InterpreterStatus::describe(true,{{"backend","cuda"},{"active","base"}},{},{});
+    if (!cuda.acceleration.help.contains("CUDA")) return 19;
     auto *copy=dock->findChild<QPushButton*>("listen-copy");
-    if (!copy || copy->isEnabled()) return 6;
+    auto *ip=dock->findChild<QPushButton*>("listen-copy-ip");
+    auto *progress=dock->findChild<QProgressBar*>("argos-download-progress");
+    if (!copy || copy->isEnabled() || !ip || ip->isEnabled() ||
+        !progress || !progress->isHidden()) return 6;
     auto *pin=dock->findChild<QCheckBox*>("listen-topmost");
     auto *qr=dock->findChild<QLabel*>("listen-qr");
     if (!pin || !qr || qr->size()!=QSize(270,270)) return 9;

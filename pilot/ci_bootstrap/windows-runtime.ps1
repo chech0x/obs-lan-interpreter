@@ -164,7 +164,7 @@ try {
     } finally { Pop-Location }
     $check = & $python -E -s -B -m pip --isolated check
     if ($LASTEXITCODE) { throw ("Native wheel dependency check failed: " + ($check -join '; ')) }
-    $imports = 'import certifi,numpy,onnxruntime,pywhispercpp.model,piper_tts,qrcode,PIL,webrtcvad'
+    $imports = 'import certifi,numpy,onnxruntime,pywhispercpp.model,piper_tts,qrcode,PIL,webrtcvad,zeroconf'
     if ($WithArgos) { $imports += ',ctranslate2,sacremoses,subword_nmt' }
     & $python -E -s -B -c $imports
     if ($LASTEXITCODE) { throw 'Native wheel import check failed' }
