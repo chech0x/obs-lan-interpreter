@@ -26,7 +26,7 @@ class PackageLayout(unittest.TestCase):
         (self.plugin / "Contents/Info.plist").write_bytes(plistlib.dumps(dict(
             CFBundleIdentifier=IDENTIFIER, CFBundleExecutable="obs-lan-interpreter",
             CFBundleShortVersionString="0.0.1", CFBundleVersion="0.0.1", CFBundlePackageType="BNDL")))
-        for name in ("python/bin/python3.12", "pilot", "scripts/silero_gate.py", "scripts/native_voice.py",
+        for name in ("python/bin/python3.12", "pilot", "scripts/silero_gate.py", "scripts/transcript_recording.py", "scripts/native_voice.py",
                      "scripts/supervise_macos.py", "scripts/worker_macos.py", "scripts/native_argos.py", "scripts/argos_overlay.py"):
             path = self.runtime / name
             path.parent.mkdir(parents=True, exist_ok=True)

@@ -1,4 +1,5 @@
 #include "panel-activity-labels.h"
+#include "transcript-controls.h"
 #include <cstddef>
 #include <dlfcn.h>
 #include <sys/syslimits.h>
@@ -99,6 +100,7 @@ class InterpreterDock : public QWidget {
     QLabel *smartTurn;
     QCheckBox *pin;
     QTimer timer;
+    TranscriptControls transcripts;
     QString currentLink, ipLink;
     QByteArray displayedQr;
 public:
@@ -195,6 +197,7 @@ public:
         layout->addSpacing(7);
         layout->addWidget(qr,0,Qt::AlignHCenter);layout->addWidget(link);
         layout->addWidget(hint);layout->addWidget(feedback);layout->addWidget(copy);layout->addWidget(copyIp);layout->addWidget(pin);
+        transcripts.addTo(layout, this);
         layout->addStretch();
         QObject::connect(pin,&QCheckBox::toggled,this,[this](bool enabled){
             QSettings prefs(QSettings::IniFormat,QSettings::UserScope,"OBS LAN Interpreter","Radio Dock");
@@ -235,6 +238,7 @@ public:
         char path[PATH_MAX]={};
         const bool running=lan_macos_private_dir(path,sizeof path);
         const QDir dir(running ? QFile::decodeName(path) : QString());
+        transcripts.refresh(dir, running);
         const auto phase=running ? state(dir,"radio.json").value("state").toString() : QString();
         const auto readiness=running ? state(dir,"runtime.json").value("state").toString() : QString();
         const auto speech=running ? state(dir,"model.json") : QJsonObject();

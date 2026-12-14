@@ -15,6 +15,9 @@
 #include <QLabel>
 #include <QPixmap>
 #include <QTemporaryDir>
+#include <QStandardPaths>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QDir>
 #include <cstdio>
 #include <cstdlib>
@@ -72,6 +75,37 @@ int main(int argc, char **argv)
     put(work.filePath("radio.json"), R"({"state":"ready"})");
     put(work.filePath("listen-ip"), "http://192.168.1.8:8765/?key=0123456789abcdef0123456789abcdef\n");
     put(work.filePath("listen-url"), "http://fixture.local:8765/?key=0123456789abcdef0123456789abcdef\n");
+    auto *recordStart=panel->findChild<QPushButton*>("transcript-start");
+    auto *recordStop=panel->findChild<QPushButton*>("transcript-stop");
+    if (!recordStart || !recordStop || recordStart->isEnabled() || recordStop->isEnabled()) return 34;
+    put(work.filePath("transcript-status.json"), R"({"state":"idle"})");
+    lan_windows_refresh_dock(panel);
+    if (!recordStart->isEnabled() || recordStop->isEnabled()) return 35;
+    const auto doc=QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+    const auto readCommand=[&]{
+        QFile file(work.filePath("transcript-request.json"));
+        if (!file.open(QIODevice::ReadOnly)) return QJsonObject();
+        return QJsonDocument::fromJson(file.readAll()).object();
+    };
+    if (QDir(doc).exists() && !doc.isEmpty()) {
+        recordStart->click();
+        const auto cmd=readCommand();
+        if (cmd.value("action")!="start" || cmd.value("documents")!=doc ||
+            cmd.value("stamp").toString().size()!=19 || cmd.value("id").toString().size()!=32) return 36;
+        put(work.filePath("transcript-status.json"), QJsonDocument(QJsonObject{
+            {"id",cmd.value("id")},{"state","recording"}}).toJson());
+    } else {
+        put(work.filePath("transcript-status.json"), R"({"state":"recording"})");
+    }
+    lan_windows_refresh_dock(panel);
+    if (recordStart->isEnabled() || !recordStop->isEnabled()) return 37;
+    recordStop->click();
+    const auto finish=readCommand();
+    if (finish.value("action")!="stop") return 38;
+    put(work.filePath("transcript-status.json"), QJsonDocument(QJsonObject{
+        {"id",finish.value("id")},{"state","idle"},{"detail","saved"}}).toJson());
+    lan_windows_refresh_dock(panel);
+    if (!recordStart->isEnabled() || recordStop->isEnabled()) return 39;
     QImage bitmap(20,20,QImage::Format_RGB32);
     bitmap.fill(Qt::black);
     if (!bitmap.save(work.filePath("qr.png"))) return 5;

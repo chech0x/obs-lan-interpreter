@@ -64,6 +64,14 @@ Sigue los mismos [pasos de instalación de macOS](#mac-apple-silicon), pero usa 
 - **Argos (texto ES → EN)** usa **una sola pasada de Whisper** para transcribir el español. Después Argos, un modelo de texto más pequeño, traduce esa transcripción al inglés y Piper lee el resultado. Al evitar la segunda pasada de audio puede responder más rápido, sobre todo con Whisper Medium o Large. No es garantía: mide con tu equipo; si Whisper se equivoca en el original, Argos recibe ese error.
 - En **propiedades del filtro**, pulsa **Preparar Argos ES a EN**. En el panel flotante **OBS LAN Interpreter** puedes seguir la descarga y preparación cuando el indicador esté disponible. Puede tardar; conviene hacerlo antes del evento. Cuando termine, vuelve a abrir las propiedades si no se actualizaron y elige **Motor de traducción → Argos (texto ES → EN)**. Descargarlo no lo activa por sí solo. Pruébalo con unas frases del evento y comprueba que el panel muestre el motor activo. Una vez preparados los componentes y modelos, reutilízalos sin internet.
 
+### Guardar original y traducción como texto
+
+Con el filtro activo, abre el panel flotante **OBS LAN Interpreter** y pulsa **Iniciar grabación de transcripción**. El panel indica cuándo está grabando. Pulsa **Detener grabación de transcripción** para cerrar los archivos.
+
+- Se guardan dos archivos de texto UTF-8, por ejemplo `obs-interpreter_20261214-122543-123_original.txt` y `obs-interpreter_20261214-122543-123_traducido.txt`. Comparten prefijo y fecha/hora local de inicio.
+- Se escriben en la carpeta **Documentos** configurada por macOS o Windows (incluida una ubicación redirigida por el sistema). Cada frase final aceptada ocupa una línea en cada archivo.
+- No se guarda audio ni se suben archivos. La grabación no incluye frases anteriores a su inicio y no depende de que alguien escuche la radio. Si OBS o el motor se cierran, se conservan los textos ya escritos; inicia otra grabación para continuar.
+
 ## 3. Comparte la radio por QR o enlace local
 
 Abre **Paneles → OBS LAN Interpreter** si no ves el panel flotante. Cuando la radio esté activa, escanea su QR desde un celular en la misma red local y pulsa **Escuchar**. Puedes compartir **Copiar enlace de escucha**.

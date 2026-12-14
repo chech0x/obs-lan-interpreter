@@ -1,4 +1,5 @@
 #include "panel-activity-labels.h"
+#include "transcript-controls.h"
 #include "panel-windows.h"
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -101,6 +102,7 @@ class InterpreterDock : public QWidget {
     QPushButton *copy;
     QCheckBox *pin;
     QTimer timer;
+    TranscriptControls transcripts;
     QString currentLink;
     QByteArray displayedQr;
 public:
@@ -196,6 +198,7 @@ public:
         layout->addWidget(qr,0,Qt::AlignHCenter);layout->addWidget(link);
         layout->addWidget(copy);layout->addWidget(hint);layout->addWidget(fallback);
         layout->addWidget(feedback);layout->addWidget(pin);
+        transcripts.addTo(layout, this);
         layout->addStretch();
         QObject::connect(pin,&QCheckBox::toggled,this,[this](bool enabled){
             QSettings prefs(QSettings::IniFormat,QSettings::UserScope,"OBS LAN Interpreter","Radio Dock");
@@ -229,6 +232,7 @@ public:
         wchar_t path[2048]={};
         const bool running=lan_windows_private_dir(path,2048);
         const QDir dir(running ? QString::fromWCharArray(path) : QString());
+        transcripts.refresh(dir, running);
         const auto phase=running ? state(dir,"radio.json").value("state").toString() : QString();
         const auto readiness=running ? state(dir,"runtime.json").value("state").toString() : QString();
         const auto speech=running ? state(dir,"model.json") : QJsonObject();
