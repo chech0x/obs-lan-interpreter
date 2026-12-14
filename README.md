@@ -32,23 +32,44 @@ Sigue los mismos [pasos de instalación de macOS](#mac-apple-silicon), pero usa 
 
 ## 2. Configura Interpreter en OBS
 
-En OBS, configura la fuente a **48 kHz** y añade **LAN Interpreter Capture (lab)**. Parte con **Español → English** y **Whisper Base**. El filtro enciende la radio y muestra el progreso; solo la primera preparación necesita internet. Para Argos, pulsa **Preparar Argos ES a EN** y selecciónalo al quedar listo. No requiere Docker ni WSL.
+### Primera vez: elige la entrada de la mesa
 
-El intérprete funciona localmente después de preparar las dependencias. Consulta [TASKS.md](TASKS.md) para distinguir lo probado en CI de lo pendiente en equipos físicos.
+1. En **Ajustes → Audio**, configura OBS a **48 kHz**. Si la mesa ya entra a OBS, usa esa fuente. Si no, agrega una **Captura de entrada de audio** y selecciona la interfaz o salida USB de la mesa. Comprueba que el medidor se mueva al hablar.
+2. En el **Mezclador de audio**, abre el menú de esa fuente → **Filtros**. Pulsa **+** en filtros de audio y elige **LAN Interpreter Capture (lab)**. Agrega el filtro una sola vez. No es necesario duplicar ni reemplazar la pista original.
+3. Para una transmisión en español, selecciona **Idioma de origen → Español**, **Idioma de destino → English**, **Modelo de Whisper → Base** (o **Small Q5** si está disponible) y **Motor de traducción → Whisper (desde audio)**. Habla una frase de prueba y espera a que aparezca **Radio activa**. La primera preparación de los componentes puede requerir internet.
+4. Si la mesa entrega una mezcla completa, parte con esa señal. Si puedes enviar una mezcla auxiliar con las voces y menos música, pruébala: facilita el reconocimiento y no obliga a cambiar la mezcla al aire.
 
-## 3. Escanea el QR desde el celular
+### Qué cambia cada ajuste
 
-Al activar el primer filtro se abre el panel flotante. Si lo cierras, vuelve desde **Paneles → OBS LAN Interpreter**.
+| Ajuste | Cuándo conviene usarlo |
+| --- | --- |
+| **Idioma de origen** | Es el idioma hablado, no el de los subtítulos. Fija **Español** si la mayor parte del evento será en español. **Automático** sirve si no sabes de antemano qué se hablará; en fragmentos cortos o con música puede detectar otro idioma. |
+| **Idioma de destino** | En la configuración habitual, elige **English**: es el idioma del audio y del overlay traducidos. **Argos** en Interpreter admite **Español → English**. No asumas que otros destinos están disponibles solo porque puedes elegir otros idiomas de origen. |
+| **Palabras clave** | Separa por comas nombres, siglas o vocabulario del evento, por ejemplo: `ENFA, Cenfolic, Manuel Montt`. Son pistas para que Whisper reconozca lo que oye, no reemplazos obligatorios ni un glosario de traducción. Usa pocas y que sean relevantes para el audio. |
+| **Modelo de Whisper** | **Base / Small Q5** son buenos puntos de partida para directo. Prueba **Medium Q5** si falla con nombres, acentos o frases complejas. **Large v3 Q5** puede mejorar el reconocimiento, pero no garantiza una mejor traducción y usa más memoria y tiempo de cálculo. Compara la misma frase y la demora antes del evento. El tamaño del archivo no es el total de RAM que usará. |
+| **Silero (experimental)** | Si aparece en tu versión, pruébalo cuando música, ruido o silencio estén produciendo frases que nadie dijo. Es un detector de voz: ayuda a descartar fragmentos antes de traducir, pero no limpia la pista ni separa instrumentos. Puede confundir canto con habla o perder voces suaves. Haz una prueba con música, una pausa y alguien hablando bajo antes de dejarlo activo. |
 
-Escanea su QR con un celular en la misma LAN.
+### ¿Cuándo vale la pena preparar Argos?
 
-Radio y overlays sin clave son el valor inicial para una LAN de confianza. Para una red compartida, se puede elegir **Con clave** o **Solo overlays**. No expongas el puerto a internet.
+- **Whisper (desde audio)** hace normalmente **dos pasadas por el mismo fragmento** cuando la voz no está en inglés: una para escribir el original y otra para traducir directamente el audio a inglés. Usa el mismo modelo, no dos modelos Whisper separados. Si el origen ya está en inglés, no necesita la segunda pasada.
+- **Argos (texto ES → EN)** usa **una sola pasada de Whisper** para transcribir el español. Después Argos, un modelo de texto más pequeño, traduce esa transcripción al inglés y Piper lee el resultado. Al evitar la segunda pasada de audio puede responder más rápido, sobre todo con Whisper Medium o Large. No es garantía: mide con tu equipo; si Whisper se equivoca en el original, Argos recibe ese error.
+- En **propiedades del filtro**, pulsa **Preparar Argos ES a EN**. En el panel flotante **OBS LAN Interpreter** puedes seguir la descarga y preparación cuando el indicador esté disponible. Puede tardar; conviene hacerlo antes del evento. Cuando termine, vuelve a abrir las propiedades si no se actualizaron y elige **Motor de traducción → Argos (texto ES → EN)**. Descargarlo no lo activa por sí solo. Pruébalo con unas frases del evento y comprueba que el panel muestre el motor activo. Una vez preparados los componentes y modelos, reutilízalos sin internet.
 
-## 4. Escucha la traducción desde el celular
+## 3. Comparte la radio por QR o enlace local
 
-Pulsa **Escuchar**. Si `.local` no abre, usa la dirección IP.
+Abre **Paneles → OBS LAN Interpreter** si no ves el panel flotante. Cuando la radio esté activa, escanea su QR desde un celular en la misma red local y pulsa **Escuchar**. Puedes compartir **Copiar enlace de escucha**.
 
-Copia los enlaces del original y la traducción desde las **propiedades del filtro**; agrega cada uno como **Fuente de navegador**, sin marcar archivo local. Véase [configuración de overlays y acceso](docs/captions.md).
+- **Prefiere el nombre `.local`** que publica el panel mediante mDNS (Bonjour en macOS). Si la red lo resuelve, el nombre sigue siendo útil aunque cambie la IP del equipo. Usa **Copiar enlace por IP** solo como respaldo cuando el nombre no abra. Los dos equipos deben poder comunicarse por la LAN; una red de invitados puede aislarlos.
+- **En Mac, si `.local` no abre:** ve al menú **Apple  → Configuración del Sistema → Privacidad y seguridad → Red local** y autoriza **OBS Studio** o el componente de Interpreter si macOS lo muestra como solicitante. Si el aviso aparece al iniciar la radio, permite el acceso de la app identificada. Luego vuelve a activar el filtro y prueba el QR; si hace falta, reabre OBS cuando no esté transmitiendo. En un segundo Mac que tampoco pueda abrir la radio, revisa el mismo permiso para el navegador si aparece allí. Si la IP funciona pero `.local` no, revisa además que ambos estén en la misma red y que esa red no bloquee mDNS. No desactives la seguridad del sistema ni abras puertos a internet. [Guía de Apple sobre el acceso a la red local](https://support.apple.com/es-cl/guide/mac-help/mchla4f49138/mac).
+- **Sin clave para un directo interno:** en el filtro, **Acceso local (red LAN) → Radio + overlays sin clave** permite dejar instaladas las mismas URLs en las escenas y compartir la radio sin reemplazar una clave cada sesión. La dirección sigue dependiendo del nombre o IP y del puerto. Como los enlaces que se copian desde el filtro usan IP, una reserva DHCP ayuda a que esos overlays no cambien de dirección. Cualquiera que alcance la radio en esa red puede escucharla o leerla: úsalo solo en una LAN de confianza.
+- Para proteger la escucha y dejar visibles solo los subtítulos, elige **Solo overlays sin clave**. **Con clave** protege ambos y puede requerir volver a copiar las URLs en una sesión nueva. No compartas URLs privadas en una colección de escenas exportada.
+
+## 4. Muestra subtítulos en este OBS o en otro
+
+1. Con la radio activa, abre **propiedades del filtro** y pulsa **Copiar URL del traducido** para mostrar la traducción, o **Copiar URL del original** para mostrar lo reconocido en el idioma de origen. Si dice «esperando radio», espera a que arranque y vuelve a abrir las propiedades.
+2. En el OBS que mostrará el texto, agrega una [**Fuente de navegador**](https://obsproject.com/kb/Browser-Source) a la escena, desmarca **Archivo local** y pega la URL. En otro OBS no necesitas instalar Interpreter para mostrar el overlay, pero sí poder acceder a la radio por la LAN.
+3. Prueba con **1920 × 180** en una escena 1080p y ubícala abajo; ajusta el tamaño según tu diseño. Puedes añadir dos fuentes si quieres ambos idiomas. El fondo es transparente y estas URLs **no reproducen audio**. Para escuchar, usa el enlace de la radio.
+4. El texto llega **casi en directo, por frases**: hay una demora para detectar el corte, transcribir y traducir. El audio suma la síntesis de voz. Prueba con una frase corta antes de salir al aire. Véase [más detalles de overlays y acceso](docs/captions.md).
 
 ## Desarrollo, pruebas y licencia
 
