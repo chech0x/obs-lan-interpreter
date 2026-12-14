@@ -34,7 +34,7 @@ Sigue los mismos [pasos de instalación de macOS](#mac-apple-silicon), pero usa 
 
 ### Primera vez: elige la entrada de la mesa
 
-1. En **Ajustes → Audio**, configura OBS a **48 kHz**. Si la mesa ya entra a OBS, usa esa fuente. Si no, agrega una **Captura de entrada de audio** y selecciona la interfaz o salida USB de la mesa. Comprueba que el medidor se mueva al hablar.
+1. Si ya tienes la señal de la mesa en OBS, usa esa fuente. Si todavía no está configurada, ve a **Fuentes → + → Captura de entrada de audio** y elige la interfaz de audio o la conexión USB de la mesa. Comprueba que el medidor de esa fuente se mueva al hablar.
 2. En el **Mezclador de audio**, abre el menú de esa fuente → **Filtros**. Pulsa **+** en filtros de audio y elige **LAN Interpreter Capture (lab)**. Agrega el filtro una sola vez. No es necesario duplicar ni reemplazar la pista original.
 3. Para una transmisión en español, selecciona **Idioma de origen → Español**, **Idioma de destino → English**, **Modelo de Whisper → Base** (o **Small Q5** si está disponible) y **Motor de traducción → Whisper (desde audio)**. Habla una frase de prueba y espera a que aparezca **Radio activa**. La primera preparación de los componentes puede requerir internet.
 4. Si la mesa entrega una mezcla completa, parte con esa señal. Si puedes enviar una mezcla auxiliar con las voces y menos música, pruébala: facilita el reconocimiento y no obliga a cambiar la mezcla al aire.
