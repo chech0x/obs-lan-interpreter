@@ -89,8 +89,11 @@ for(const [i,h] of lengths.entries()){const bar=document.createElement('i');bar.
 let feed=null,ctx=null,current=null,session=0,received=0,lastSeq=0;
 let pending=[],decoding=false,playbackEpoch=0;
 let listening=false,connected=false,watchdog=null,lastSignal=0,retryAt=0,resuming=false,audioBlocked=false;
+let clock=null,clockAt=0,clockRepaired=false,replaceOnGesture=false,decodingAt=0,currentEnd=0,interruptedAt=null,interruptedRepaired=false;
 const SIGNAL_TIMEOUT=9500; // The radio emits a signal at least once every 3 s, even in silence.
 const RETRY_DELAY=1500;
+const AUDIO_STALL_TIMEOUT=2500;
+const DECODE_TIMEOUT=12000;
 const MAX_PENDING=6;
 const MAX_ENCODED_AUDIO=640060;  // complete WAV, mono PCM16, <=24 kHz, <=10 s
 function audioField(packet){
@@ -105,7 +108,7 @@ function readyState(){
   else state('En vivo · esperando paquete','loading');
 }
 function clearPlayback(){
-  ++playbackEpoch;pending=[];decoding=false;
+  ++playbackEpoch;pending=[];decoding=false;decodingAt=0;currentEnd=0;
   if(current){const old=current;current=null;try{old.stop();}catch(_){}}
 }
 function discardFeed(){
@@ -116,7 +119,7 @@ function discardFeed(){
 function closeStream(mode){
   ++session;listening=false;clearTimeout(watchdog);watchdog=null;
   discardFeed();clearPlayback();
-  resuming=false;audioBlocked=false;resumeAudio.hidden=true;
+  resuming=false;audioBlocked=false;resumeAudio.hidden=true;clock=null;clockRepaired=false;replaceOnGesture=false;interruptedAt=null;interruptedRepaired=false;
   if(ctx){ctx.close().catch(()=>{});ctx=null;}
   play.textContent=mode==='pause'?'Continuar':'Escuchar';stop.disabled=mode!=='pause';
   state(mode==='pause'?'En pausa':'Demo detenida');
@@ -127,7 +130,7 @@ async function playNext(run,audio){
   const packet=pending.shift();
   if(!packet){readyState();return;}
   const epoch=playbackEpoch;
-  decoding=true;
+  decoding=true;decodingAt=Date.now();
   try{
     const bytes=Uint8Array.from(atob(audioField(packet)),c=>c.charCodeAt(0));
     const clip=await audio.decodeAudioData(bytes.buffer);
@@ -135,9 +138,10 @@ async function playNext(run,audio){
     if(audioBlocked||audio.state==='suspended'||audio.state==='interrupted')return;
     const source=audio.createBufferSource();
     source.buffer=clip;source.connect(audio.destination);current=source;
+    currentEnd=audio.currentTime+clip.duration;
     source.onended=()=>{
       if(session!==run||current!==source)return;
-      current=null;void playNext(run,audio);
+      current=null;currentEnd=0;void playNext(run,audio);
     };
     try{source.start();}catch(error){current=null;throw error;}
     received++;$('chunks').textContent=received+(received===1?' paquete':' paquetes');
@@ -147,13 +151,82 @@ async function playNext(run,audio){
   }catch(_){if(session===run&&epoch===playbackEpoch)state('Paquete no reproducible · esperando el siguiente','loading');}
   finally{
     if(session===run&&epoch===playbackEpoch){
-      decoding=false;
+      decoding=false;decodingAt=0;
       if(!current&&pending.length)void playNext(run,audio);
     }
   }
 }
 function setAudioBlocked(blocked){
   audioBlocked=blocked;resumeAudio.hidden=!blocked;readyState();
+}
+function makeAudio(run,gesture){
+  const Type=window.AudioContext||window.webkitAudioContext;
+  const audio=new Type();
+  try{
+    if(gesture){
+      const kick=audio.createBufferSource();kick.buffer=audio.createBuffer(1,1,audio.sampleRate);
+      kick.connect(audio.destination);kick.start();
+    }
+    audio.addEventListener?.('statechange',()=>{
+      if(session!==run||ctx!==audio||!listening)return;
+      if(audio.state==='running'&&audioBlocked&&!replaceOnGesture)setAudioBlocked(false);
+      else if(!document.hidden&&!audioBlocked&&audio.state!=='running')void resumePlayback();
+    });
+    return audio;
+  }catch(error){audio.close().catch(()=>{});throw error;}
+}
+function replaceAudio(userGesture=false){
+  const old=ctx;
+  clearPlayback();resuming=false;
+  clock=null;clockAt=Date.now();replaceOnGesture=false;interruptedAt=null;
+  try{ctx=makeAudio(session,userGesture);}
+  catch(_){ctx=old;replaceOnGesture=true;setAudioBlocked(true);return;}
+  old?.close().catch(()=>{});
+  // A new Safari context may require a gesture. Do not close the healthy SSE.
+  void resumePlayback(userGesture);
+}
+function checkPlayback(){
+  const audio=ctx;
+  if(!audio||!listening||document.hidden)return;
+  if(audio.state==='closed'){
+    if(!clockRepaired){clockRepaired=true;replaceAudio();}
+    else{replaceOnGesture=true;setAudioBlocked(true);}
+    return;
+  }
+  if(audio.state!=='running'){
+    clock=null;
+    // WebKit may leave resume() pending on an interrupted context.
+    if(audio.state==='interrupted'&&!replaceOnGesture){
+      const stamp=Date.now();
+      interruptedAt??=stamp;
+      if(stamp-interruptedAt>=AUDIO_STALL_TIMEOUT){
+        if(!interruptedRepaired){interruptedRepaired=true;replaceAudio();}
+        else{replaceOnGesture=true;setAudioBlocked(true);}
+        return;
+      }
+    }else interruptedAt=null;
+    if(!audioBlocked)void resumePlayback();
+    return;
+  }
+  interruptedAt=null;
+  if(replaceOnGesture)return;
+  const stamp=Date.now(), position=audio.currentTime;
+  if(Number.isFinite(position)){
+    if(clock===null||position>clock){
+      if(clock!==null){clockRepaired=false;interruptedRepaired=false;}
+      clock=position;clockAt=stamp;
+    }else if(stamp-clockAt>=AUDIO_STALL_TIMEOUT){
+      if(!clockRepaired){clockRepaired=true;replaceAudio();}
+      else{replaceOnGesture=true;setAudioBlocked(true);}
+      return;
+    }
+    // Some browsers lose the ended event during a lifecycle transition.
+    if(current&&position>currentEnd+0.5){clearPlayback();readyState();}
+  }
+  if(decodingAt&&stamp-decodingAt>=DECODE_TIMEOUT){
+    // A stalled decoder must not keep the next packets parked behind a promise forever.
+    clearPlayback();readyState();
+  }
 }
 async function resumePlayback(userGesture=false){
   const audio=ctx,run=session;
@@ -164,7 +237,7 @@ async function resumePlayback(userGesture=false){
   setAudioBlocked(true);
   resuming=true;
   try{await audio.resume();}catch(_){}
-  if(session!==run)return;
+  if(session!==run||ctx!==audio)return;
   resuming=false;
   if(audio.state==='running')setAudioBlocked(false);
 }
@@ -208,33 +281,35 @@ function checkConnection(){
   if(feed?now-lastSignal>=SIGNAL_TIMEOUT:now>=retryAt)openFeed(session,true);
 }
 function checkPeriodically(){
-  checkConnection();
+  checkConnection();checkPlayback();
   if(listening)watchdog=setTimeout(checkPeriodically,1000);
 }
 function onReturn(){
   if(!listening||!ctx||document.hidden)return;
-  checkConnection();
-  if(ctx.state!=='running')void resumePlayback();
+  checkConnection();checkPlayback();
+  if(ctx.state!=='running'&&!replaceOnGesture)void resumePlayback();
 }
 document.addEventListener('visibilitychange',onReturn);
 window.addEventListener('focus',onReturn);
 window.addEventListener('pageshow',onReturn);
 window.addEventListener('online',onReturn);
-resumeAudio.addEventListener('click',()=>void resumePlayback(true));
+resumeAudio.addEventListener('click',()=>{
+  if(replaceOnGesture||resuming||ctx?.state==='interrupted')replaceAudio(true);
+  else void resumePlayback(true);
+});
 play.addEventListener('click',async ()=>{
   if(listening||ctx){closeStream('pause');return;}
   const Context=window.AudioContext||window.webkitAudioContext;
   if(!Context||!window.EventSource){state('Este navegador no admite la demo.');return;}
   const run=++session;
   try{
-    ctx=new Context();
-    ctx.addEventListener?.('statechange',()=>{if(session===run&&ctx?.state==='running'&&audioBlocked)setAudioBlocked(false);});
-    const kick=ctx.createBufferSource();kick.buffer=ctx.createBuffer(1,1,ctx.sampleRate);kick.connect(ctx.destination);kick.start();
+    ctx=makeAudio(run,true);
   }catch(_){closeStream('stop');state('No se pudo habilitar el audio. Intenta otra vez.');return;}
   listening=true;play.textContent='Pausar';stop.disabled=false;
   openFeed(run,false);
   watchdog=setTimeout(checkPeriodically,1000);
   await resumePlayback(true);
+  if(session===run)checkPlayback();
 });
 stop.addEventListener('click',()=>closeStream('stop'));
 </script>

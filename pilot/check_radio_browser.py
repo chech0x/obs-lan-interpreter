@@ -208,6 +208,40 @@ def exercise(d, relay, pcm, url):
     assert d.js("return sounds===2 && document.querySelector('#state').textContent==='En pausa'")
     assert len(relay.streams)==3, "Repeated wake or manual pause opened another stream"
 
+    # Web Audio can stop making progress while EventSource heartbeats remain healthy.
+    d.click("#play")
+    until(lambda: len(relay.streams)==4 and d.js("return testAudio.state==='running'"),
+          "Manual continue did not establish a new healthy listener")
+    d.js("""window.frozenAudio=testAudio; const frozenTime=testAudio.currentTime;
+            Object.defineProperty(testAudio,'currentTime',{get:()=>frozenTime});""")
+    d.switch(second)
+    time.sleep(3)
+    d.switch(first)
+    wake()
+    until(lambda: d.js("return testAudio!==frozenAudio && testAudio.state==='running'"),
+          "A healthy SSE hid the frozen audio clock after going to the background")
+    send_speech(pcm)
+    until(lambda: d.js("return sounds===3"), "Audio did not recover with the same stream")
+    assert len(relay.streams)==4, "A bad audio graph tore down a healthy SSE"
+    d.switch(second)
+    until(lambda: d.js("return sounds===4"), "Other listener was interrupted by audio recovery")
+
+    # Simulate WebKit's interrupted state and a resume promise that never settles.
+    d.switch(first)
+    d.js("""window.interruptedAudio=testAudio;
+            Object.defineProperty(testAudio,'state',{get:()=> 'interrupted'});
+            testAudio.resume=()=>new Promise(()=>{});""")
+    wake()
+    until(lambda: d.js("return !document.querySelector('#resumeAudio').hidden"),
+          "A pending resume left no gesture option")
+    until(lambda: d.js("return testAudio!==interruptedAudio && testAudio.state==='running'"),
+          "An interrupted context with pending resume was not replaced automatically")
+    send_speech(pcm)
+    until(lambda: d.js("return sounds===4"), "Replacement could not play after Safari-like interruption")
+    assert len(relay.streams)==4, "Interrupted audio tore down a healthy SSE"
+
+
+
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)

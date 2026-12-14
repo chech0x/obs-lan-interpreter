@@ -31,7 +31,7 @@ Corte: 12 de diciembre de 2026, 00:46 Chile. Requisitos y criterios: [SPEC.md](S
 
 ### Radio web: reenganche al volver a la pestaña
 
-- [x] Jugador compartido en Windows y macOS: al volver a la pestaña, comprueba el flujo por señales de vida incluso si no hay voz. Si quedó congelado, abre una sola conexión con la misma URL y descarta audio antiguo; respeta las pausas voluntarias.
+- [x] Jugador compartido en Windows y macOS: al volver a la pestaña, comprueba el flujo por señales de vida incluso si no hay voz. Si quedó congelado, abre una sola conexión con la misma URL y descarta audio antiguo; respeta las pausas voluntarias. Si el flujo sigue sano pero el navegador deja de avanzar en la reproducción, recupera el motor de audio sin reiniciar esa conexión.
 - [ ] Confirmar en un teléfono físico (Safari/iPhone y Chrome): cambiar de pestaña, bloquear/desbloquear y volver a escuchar sin recargar. Si el navegador exige un gesto, verificar el botón «Reanudar audio».
 - La prueba de navegador aislado se corre con `python3 -B pilot/check_radio_browser.py target/debug/pilot --browser chrome` y ChromeDriver disponible. Puede usarse `--binary` para aislar Chrome for Testing. El ensayo nativo valida el HTML y las señales de vida en los tres paquetes extraídos.
 
