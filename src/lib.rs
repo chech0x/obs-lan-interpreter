@@ -18,6 +18,14 @@ impl Segmenter {
         Self { pause_ms, max_ms, clock_ms: 0, pending: None }
     }
 
+    pub(crate) fn preview(&self, minimum_quiet_ms:u64) -> Option<Segment> {
+        self.pending.filter(|p| self.clock_ms-p.end_ms>=minimum_quiet_ms)
+    }
+
+    pub(crate) fn take_early(&mut self, exact: Segment, min_quiet: u64) -> Option<Segment> {
+        if self.preview(min_quiet) == Some(exact) { self.pending.take() } else { None }
+    }
+
     /// Classifies a contiguous interval on the audio timeline, not wall-clock time.
     pub fn push(&mut self, voiced: bool, duration_ms: u64) -> Vec<Segment> {
         let mut cursor = self.clock_ms;
