@@ -95,7 +95,8 @@ class InterpreterDock : public QWidget {
     QLabel *radio, *model, *acceleration, *translator, *silero, *qr, *feedback;
     QLineEdit *link;
     QPushButton *copy, *copyIp;
-    QProgressBar *argosProgress;
+    QProgressBar *argosProgress, *smartProgress;
+    QLabel *smartTurn;
     QCheckBox *pin;
     QTimer timer;
     QString currentLink, ipLink;
@@ -168,6 +169,18 @@ public:
         argosProgress->setObjectName(QStringLiteral("argos-download-progress"));
         argosProgress->setAccessibleName(QStringLiteral("Progreso de descarga de Argos"));
         argosProgress->hide();
+        smartTurn=new QLabel(QStringLiteral("Smart Turn: desactivado"));
+        smartTurn->setObjectName(QStringLiteral("listen-smart-turn"));
+        smartTurn->setAccessibleName(QStringLiteral("Estado de Smart Turn"));
+        smartTurn->setTextFormat(Qt::PlainText);
+        smartTurn->setAlignment(Qt::AlignCenter);
+        smartTurn->setWordWrap(true);
+        smartProgress=new QProgressBar;
+        smartProgress->setObjectName(QStringLiteral("smart-turn-preparing"));
+        smartProgress->setAccessibleName(QStringLiteral("Preparando Smart Turn"));
+        smartProgress->setRange(0,0);
+        smartProgress->setTextVisible(false);
+        smartProgress->hide();
         pin=new QCheckBox(QStringLiteral("Siempre encima"));
         pin->setObjectName(QStringLiteral("listen-topmost"));
         QSettings prefs(QSettings::IniFormat,QSettings::UserScope,"OBS LAN Interpreter","Radio Dock");
@@ -178,6 +191,7 @@ public:
         layout->addWidget(title);layout->addWidget(radio);layout->addWidget(model);
         layout->addWidget(acceleration);layout->addWidget(translator);layout->addWidget(silero);
         layout->addWidget(argosProgress);
+        layout->addWidget(smartTurn);layout->addWidget(smartProgress);
         layout->addSpacing(7);
         layout->addWidget(qr,0,Qt::AlignHCenter);layout->addWidget(link);
         layout->addWidget(hint);layout->addWidget(feedback);layout->addWidget(copy);layout->addWidget(copyIp);layout->addWidget(pin);
@@ -230,6 +244,15 @@ public:
         InterpreterStatus::apply(acceleration,rows.acceleration);
         InterpreterStatus::apply(translator,rows.translator);
         InterpreterStatus::apply(silero,rows.noise);
+        const bool smartEnabled=prefs.value("experimental_smart_turn").toBool(false);
+        const auto smart=running ? state(dir,"smart-turn.json") : QJsonObject();
+        const auto smartPhase=smart.value("state").toString();
+        const bool smartLoading=smartEnabled && smartPhase!="ready" && smartPhase!="unavailable";
+        smartTurn->setText(!smartEnabled ? QStringLiteral("Smart Turn: desactivado")
+            : smartPhase=="ready" ? QStringLiteral("Smart Turn: activo · CPU")
+            : smartPhase=="unavailable" ? QStringLiteral("Smart Turn: no disponible · respaldo de 600 ms")
+            : QStringLiteral("Preparando Smart Turn…"));
+        smartProgress->setVisible(smartLoading);
         const auto currentModel=modelName(speech.value("active").toString());
         const auto waitingModel=modelName(speech.value("model").toString());
         const auto modelPhase=speech.value("state").toString();

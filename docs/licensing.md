@@ -2,6 +2,12 @@
 
 El código propio del proyecto se ofrece bajo **GNU General Public License, versión 3 o (a tu elección) cualquier versión posterior** (`GPL-3.0-or-later`). Consulta [LICENSE](../LICENSE). Los componentes de terceros conservan sus propios avisos y licencias. Esta elección no cambia la licencia de OBS ni de OBS LAN Tally.
 
+## Smart Turn (opcional)
+
+- [Pesos de Smart Turn v3.2 CPU](https://huggingface.co/pipecat-ai/smart-turn-v3/blob/f766f81/smart-turn-v3.2-cpu.onnx): BSD-2-Clause; 8.679.182 bytes; SHA-256 `2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f`.
+- [Preprocesamiento de Pipecat](https://github.com/pipecat-ai/pipecat/tree/da16dadd8aa757c534ce787c221b02c585f3fef5): BSD-2-Clause, con partes derivadas de Transformers (Apache-2.0). Los textos y avisos se conservan junto al modelo.
+- Este modelo corre localmente y es distinto de los pesos de Whisper, las voces de Piper y los pares de idiomas de Argos, que no se agregan al instalador con este cambio.
+
 ## Antes de distribuir un instalador
 
 La revisión se hace sobre el **paquete y commit concretos**, no a partir de un paquete de prueba anterior:

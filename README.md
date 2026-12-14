@@ -8,6 +8,14 @@
 
 El filtro copia una fuente de audio de OBS, transcribe y traduce al inglés en el equipo, y usa Piper para que el público escuche la traducción desde su celular. El audio original de OBS no cambia. Los subtítulos visuales se añaden como Fuentes de navegador.
 
+### Del filtro a la radio local
+
+![Flujo de Interpreter desde el filtro de OBS hasta la radio: cola de audio, Silero opcional, cierre de frase con Smart Turn opcional, Whisper, Argos y Piper](docs/images/flujo-interpreter.png)
+
+El diagrama muestra la ruta con **Argos (ES → EN)**. El filtro entrega el audio original a OBS y envía una copia a una cola acotada; la captura no espera a que terminen los modelos. **Silero**, si lo activas, ayuda a detectar fragmentos con voz y a descartar los que contienen principalmente ruido o silencio antes de transcribir. No limpia ni modifica el audio original. **Smart Turn** hace otra tarea: estima si la persona terminó su idea, no si hay voz. La captura de OBS no espera al modelo.
+
+Al activar Smart Turn, el panel flotante muestra **Preparando Smart Turn…** con una barra de progreso sin porcentaje. El modelo viene con el paquete compatible (unos 8,7 MB); la barra indica carga local, no descarga. Al terminar dice **Activo · CPU**. Si no puede cargarlo, queda el respaldo de 600 ms. Smart Turn usa CPU y no modifica la preferencia de GPU de Whisper.
+
 ## 1. Instala el plugin
 
 Descarga el instalador de tu sistema desde [GitHub Releases](https://github.com/chech0x/obs-lan-interpreter/releases) y comprueba su SHA-256 con el archivo de la misma versión. Probado automáticamente con OBS Studio 33.1.0-beta1.
@@ -48,6 +56,7 @@ Sigue los mismos [pasos de instalación de macOS](#mac-apple-silicon), pero usa 
 | **Palabras clave** | Separa por comas nombres, siglas o vocabulario del evento, por ejemplo, en un evento chileno: `ENFA, Familia, Gracias Señor, bacán, cuestión, cosa, sipoh`. Son pistas para que Whisper reconozca lo que oye, no reemplazos obligatorios ni un glosario de traducción. Usa pocas y que sean relevantes para el audio. |
 | **Modelo de Whisper** | **Base / Small Q5** son buenos puntos de partida para directo. Prueba **Medium Q5** si falla con nombres, acentos o frases complejas. **Large v3 Q5** puede mejorar el reconocimiento, pero no garantiza una mejor traducción y usa más memoria y tiempo de cálculo. Compara la misma frase y la demora antes del evento. El tamaño del archivo no es el total de RAM que usará. |
 | **Silero (experimental)** | Si aparece en tu versión, pruébalo cuando música, ruido o silencio estén produciendo frases que nadie dijo. Es un detector de voz: ayuda a descartar fragmentos antes de traducir, pero no limpia la pista ni separa instrumentos. Puede confundir canto con habla o perder voces suaves. Haz una prueba con música, una pausa y alguien hablando bajo antes de dejarlo activo. |
+| **Smart Turn (experimental, CPU)** | Desactivado por defecto. En los paquetes que lo incluyen, actívalo en **Mezclador → Filtros → LAN Interpreter Capture**. Usa una pausa breve y el tono de voz para estimar si terminó una idea. Si no lo confirma, conserva el corte por 600 ms de silencio. |
 
 ### ¿Cuándo vale la pena preparar Argos?
 

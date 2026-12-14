@@ -30,6 +30,12 @@ FILES = {"INSTALL.md": "docs/windows-thin.md", "LICENSE": "LICENSE",
          "RUST-STDLIB-COPYRIGHT.html": "RUST-STDLIB-COPYRIGHT.html"}
 FILES.update({BOOT+n: "pilot/ci_bootstrap/"+n for n in ("windows-runtime.ps1", *LOCKS)})
 FILES.update({WORKER+n: "pilot/"+n for n in SCRIPTS})
+SMART_ASSETS = ("score_pipe.py", "whisper_features_upstream.py", "LICENSE",
+                "LICENSE.pipecat-features", "LICENSE.apache-2.0", "smart-turn-v3.2-cpu.onnx")
+FILES.update({DATA+"native-runtime/smart-turn/"+n: "pilot/smart-turn/"+n
+              for n in SMART_ASSETS})
+SMART_MODEL = DATA + "native-runtime/smart-turn/smart-turn-v3.2-cpu.onnx"
+SMART_SHA = "2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f"
 BUILD_FILE = DATA + "BUILD-RECEIPT.json"
 
 
@@ -62,6 +68,8 @@ def verify_zip(path):
                 raise ValueError("ZIP content hash mismatch")
         if set(receipt["files"]) != (set(FILES) | set(BINARIES)):
             raise ValueError("Incomplete ZIP receipt")
+        if archive.getinfo(SMART_MODEL).file_size != 8679182 or hashlib.sha256(archive.read(SMART_MODEL)).hexdigest() != SMART_SHA:
+            raise ValueError("Smart Turn model digest mismatch")
         return receipt
 
 

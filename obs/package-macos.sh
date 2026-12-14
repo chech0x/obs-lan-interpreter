@@ -144,6 +144,10 @@ if [[ -n "$native_payload" || "$thin_pkg" == 1 ]]; then
         ditto "$native_payload" "$native"
     fi
     mkdir -p "$native/scripts"
+    if [[ "$arch" == arm64 ]]; then
+        mkdir -p "$native/smart-turn"
+        cp pilot/smart-turn/{score_pipe.py,whisper_features_upstream.py,LICENSE,LICENSE.pipecat-features,LICENSE.apache-2.0,smart-turn-v3.2-cpu.onnx} "$native/smart-turn/"
+    fi
     cp pilot/{worker_macos.py,worker.py,settings_contract.py,speech_gate.py,silero_gate.py,mac_assets.py,mac_translation.py,mac_argos.py,argos_assets.py,mac_model_state.py,supervise_macos.py,native_voice.py,native_argos.py,argos_overlay.py,wav_packet.py,MACOS-NOTICES.md} "$native/scripts/"
     lipo "$native/pilot" -verify_arch "$arch"
     if [[ "$thin_pkg" != 1 ]]; then

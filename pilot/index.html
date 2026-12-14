@@ -88,6 +88,7 @@ const lengths=[17,25,34,20,45,50,31,39,23,40,58,40,51,34,57,29,44,56,25,44,36,24
 for(const [i,h] of lengths.entries()){const bar=document.createElement('i');bar.style.setProperty('--h',h+'px');bar.style.setProperty('--delay',-((i*89)%910)+'ms');$('wave').append(bar);}
 let feed=null,ctx=null,current=null,session=0,received=0,lastSeq=0;
 let pending=[],decoding=false,playbackEpoch=0;
+let splitHead=null,preparedTail=null,tailDecoding=false,receivedSplit=null;
 let listening=false,connected=false,watchdog=null,lastSignal=0,retryAt=0,resuming=false,audioBlocked=false;
 let clock=null,clockAt=0,clockRepaired=false,replaceOnGesture=false,decodingAt=0,currentEnd=0,interruptedAt=null,interruptedRepaired=false;
 const SIGNAL_TIMEOUT=9500; // The radio emits a signal at least once every 3 s, even in silence.
@@ -109,6 +110,8 @@ function readyState(){
 }
 function clearPlayback(){
   ++playbackEpoch;pending=[];decoding=false;decodingAt=0;currentEnd=0;
+  splitHead=null;tailDecoding=false;receivedSplit=null;
+  if(preparedTail){const tail=preparedTail;preparedTail=null;try{tail.stop();}catch(_){}}
   if(current){const old=current;current=null;try{old.stop();}catch(_){}}
 }
 function discardFeed(){
@@ -125,6 +128,30 @@ function closeStream(mode){
   state(mode==='pause'?'En pausa':'Demo detenida');
   if(mode!=='pause'){received=0;$('chunks').textContent='0 paquetes';setCaption('en','Traducción','','Aquí aparecerá la traducción.');setCaption('es','Original','','Aquí aparecerá el texto original.');}
 }
+function packetBytes(packet){
+  return Uint8Array.from(atob(audioField(packet)),c=>c.charCodeAt(0)).buffer;
+}
+async function prepareTail(run,audio){
+  const head=splitHead, packet=pending[0];
+  if(!head||!packet||packet.stream_part!==1||packet.stream_phrase!==head.id||
+      current!==head.source||preparedTail||tailDecoding||audioBlocked||audio.state!=='running')return;
+  const epoch=playbackEpoch;
+  tailDecoding=true;
+  try{
+    const clip=await audio.decodeAudioData(packetBytes(packet));
+    if(session!==run||epoch!==playbackEpoch||ctx!==audio||current!==head.source||
+        packet!==pending[0]||audioBlocked||audio.state!=='running')return;
+    const tail=audio.createBufferSource();tail.buffer=clip;tail.connect(audio.destination);
+    tail.onended=()=>{
+      if(session!==run||current!==tail)return;
+      current=null;currentEnd=0;void playNext(run,audio);
+    };
+    const at=Math.max(audio.currentTime,head.end);
+    tail.start(at);
+    pending.shift();preparedTail=tail;currentEnd=at+clip.duration;
+  }catch(_){/* Leave the complete second WAV queued for the original playback path. */}
+  finally{if(session===run&&epoch===playbackEpoch)tailDecoding=false;}
+}
 async function playNext(run,audio){
   if(session!==run||!connected||current||decoding||audioBlocked||audio.state==='suspended'||audio.state==='interrupted')return;
   const packet=pending.shift();
@@ -132,21 +159,27 @@ async function playNext(run,audio){
   const epoch=playbackEpoch;
   decoding=true;decodingAt=Date.now();
   try{
-    const bytes=Uint8Array.from(atob(audioField(packet)),c=>c.charCodeAt(0));
-    const clip=await audio.decodeAudioData(bytes.buffer);
+    const clip=await audio.decodeAudioData(packetBytes(packet));
     if(session!==run||epoch!==playbackEpoch)return;
     if(audioBlocked||audio.state==='suspended'||audio.state==='interrupted')return;
     const source=audio.createBufferSource();
     source.buffer=clip;source.connect(audio.destination);current=source;
-    currentEnd=audio.currentTime+clip.duration;
+    const startAt=audio.currentTime+(packet.stream_part===0?.025:0);
+    currentEnd=startAt+clip.duration;
+    if(packet.stream_part===0)splitHead={source,id:packet.stream_phrase,end:currentEnd};
     source.onended=()=>{
       if(session!==run||current!==source)return;
+      splitHead=null;
+      if(preparedTail){current=preparedTail;preparedTail=null;readyState();return;}
       current=null;currentEnd=0;void playNext(run,audio);
     };
-    try{source.start();}catch(error){current=null;throw error;}
-    received++;$('chunks').textContent=received+(received===1?' paquete':' paquetes');
-    setCaption('en','Traducción',packet.target_lang||'en',packet.en);
-    setCaption('es','Original',packet.source_lang||'es',packet.es);
+    try{if(packet.stream_part===0)source.start(startAt);else source.start();}catch(error){current=null;splitHead=null;throw error;}
+    if(packet.stream_part!==1){
+      received++;$('chunks').textContent=received+(received===1?' paquete':' paquetes');
+      setCaption('en','Traducción',packet.target_lang||'en',packet.en);
+      setCaption('es','Original',packet.source_lang||'es',packet.es);
+    }
+    if(splitHead)void prepareTail(run,audio);
     readyState();
   }catch(_){if(session===run&&epoch===playbackEpoch)state('Paquete no reproducible · esperando el siguiente','loading');}
   finally{
@@ -270,8 +303,18 @@ function openFeed(run,reconnect){
       signal();lastSeq=seq;
       // Keep the active phrase intact, and never accumulate audio awaiting a user gesture.
       if(audioBlocked||ctx.state==='suspended'||ctx.state==='interrupted'||pending.length>=MAX_PENDING)return;
+      if(packet.stream_part===0 && Number.isSafeInteger(packet.stream_phrase)){
+        receivedSplit=packet.stream_phrase;
+      }else if(packet.stream_part===1){
+        if(receivedSplit===null||packet.stream_phrase!==receivedSplit)return;
+        receivedSplit=null;
+      }else{
+        if(packet.stream_part!==undefined)return;
+        receivedSplit=null;
+      }
       pending.push(packet);
-      void playNext(run,ctx);
+      if(splitHead)void prepareTail(run,ctx);
+      else void playNext(run,ctx);
     }catch(_){}
   });
 }

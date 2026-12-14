@@ -1,10 +1,24 @@
 use obs_lan_interpreter_core::pilot::{PhraseInput,wav_16k};
-use std::{env,io::{self,BufRead,BufReader,Read,Write},net::{SocketAddr,TcpListener,TcpStream},process::{Command,Stdio},sync::{Arc,Mutex,mpsc,atomic::{AtomicBool,Ordering}},thread,time::{Duration,Instant,SystemTime,UNIX_EPOCH}};
+use std::{env,io::{self,BufRead,BufReader,Read,Write},net::{SocketAddr,TcpListener,TcpStream},process::{Child,Command,Stdio},sync::{Arc,Condvar,Mutex,mpsc,atomic::{AtomicBool,Ordering}},thread,time::{Duration,Instant,SystemTime,UNIX_EPOCH}};
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
 const PAGE: &str=include_str!("../../pilot/index.html");
-struct Last{seq:u64,data:String,captions:Option<(Caption,Instant)>}
+struct Last{seq:u64, audio:std::collections::VecDeque<(u64,Arc<str>)>,captions:Option<(Caption,Instant)>}
+const EVENT_HISTORY:usize=24;
+impl Last {
+    fn push_audio(&mut self,data:&str,captions:Option<(Caption,Instant)>,refresh_caption:bool)->u64 {
+        self.seq+=1;
+        if self.audio.len()>=EVENT_HISTORY {self.audio.pop_front();}
+        self.audio.push_back((self.seq,Arc::from(data.trim())));
+        if refresh_caption {self.captions=captions;}
+        self.seq
+    }
+}
+fn stream_part(data:&str)->Option<u64>{
+    if !data.contains(r#""stream_part""#){return None;}
+    serde_json::from_str::<serde_json::Value>(data).ok()?["stream_part"].as_u64()
+}
 const CAPTION_PAGE:&str=include_str!("../../pilot/captions.html");
 const CAPTION_LIFETIME:Duration=Duration::from_secs(5);
 type Caption=(String,String);
@@ -59,7 +73,11 @@ fn caption_pair(data:&str)->Option<Caption>{
 }
 fn caption_payload(text:&str)->String{serde_json::json!({"text":text}).to_string()}
 
-type Broadcast=Arc<Mutex<Last>>;
+struct Publication {
+    last: Mutex<Last>,
+    changed: Condvar,
+}
+type Broadcast=Arc<Publication>;
 type ModelStatus=Arc<Mutex<String>>;
 const MAX_WORKER_LINE: usize = 700_000;
 
@@ -83,17 +101,140 @@ fn read_worker_line(from:&mut impl BufRead,status:&ModelStatus)->io::Result<Stri
     }
 }
 
-fn end_audio(blocks:&mpsc::SyncSender<Vec<i16>>,phrases:Vec<Vec<i16>>) {
+// Shared wall clock for correlating opt-in events across the local processes.
+fn trace_us() -> u128 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_micros()
+}
+
+fn preview_enabled()->bool {
+    option_env!("OBS_LAN_LOCAL_PREVIEW_TRIAL")==Some("1") ||
+        env::var("OBS_LAN_BENCH_SPECULATE").as_deref()==Ok("1")
+}
+enum PhraseJob { Preview(Vec<i16>), Final(Vec<i16>) }
+type Outstanding=Arc<std::sync::atomic::AtomicUsize>;
+fn enqueue(blocks:&mpsc::SyncSender<PhraseJob>,count:&Outstanding,job:PhraseJob)->bool {
+    count.fetch_add(1,Ordering::AcqRel);
+    if blocks.try_send(job).is_ok() {true} else {count.fetch_sub(1,Ordering::AcqRel);false}
+}
+fn end_audio(blocks:&mpsc::SyncSender<PhraseJob>,count:&Outstanding,phrases:Vec<Vec<i16>>) {
     for phrase in phrases {
-        if blocks.try_send(phrase).is_err(){eprintln!("pilot: dropped backlog");}
+        if !enqueue(blocks,count,PhraseJob::Final(phrase)){eprintln!("pilot: dropped backlog");}
     }
 }
-fn read_audio(mut stream:TcpStream,blocks:&mpsc::SyncSender<Vec<i16>>)->io::Result<()> {
+const SMART_QUIET_MS:u64=300;
+const SMART_THRESHOLD:f32=0.90;
+struct Smart {
+    send:mpsc::SyncSender<(u64,Vec<i16>)>,
+    recv:mpsc::Receiver<(u64,f32)>,
+    seq:u64,
+    busy:bool,
+    enabled:Arc<AtomicBool>,
+    ready:Arc<AtomicBool>,
+}
+fn smart_enabled(path:&std::path::Path)->bool {
+    (||->Option<bool>{
+        let f=std::fs::File::open(path).ok()?;
+        let mut raw=Vec::new();
+        f.take(8193).read_to_end(&mut raw).ok()?;
+        if raw.len()>8192{return Some(false);}
+        serde_json::from_slice::<serde_json::Value>(&raw).ok()?["experimental_smart_turn"].as_bool()
+    })().unwrap_or(false)
+}
+impl Smart {
+    fn start(worker:&str)->Option<Self> {
+        let path=env::current_exe().ok()?.parent()?.join("smart-turn/score_pipe.py");
+        if !path.is_file(){return None;}
+        let settings=std::path::PathBuf::from(env::var_os("OBS_LAN_PILOT_SETTINGS")?);
+        let enabled=Arc::new(AtomicBool::new(smart_enabled(&settings)));
+        let flag=enabled.clone();
+        let ready=Arc::new(AtomicBool::new(false));
+        let warmed=ready.clone();
+        let status=settings.with_file_name("smart-turn.json");
+        let (send,requests)=mpsc::sync_channel::<(u64,Vec<i16>)>(1);
+        let wake=send.clone();
+        thread::Builder::new().name("smart-turn-config".into()).spawn(move||{
+            let mut requested=false;
+            loop {
+                let on=smart_enabled(&settings);
+                if flag.swap(on,Ordering::AcqRel)!=on {
+                    eprintln!("smart-turn mode={}",if on{"on"}else{"off"});
+                }
+                if on && !requested {requested=wake.try_send((0,Vec::new())).is_ok();}
+                thread::sleep(Duration::from_millis(180));
+            }
+        }).ok()?;
+        let (reply,recv)=mpsc::sync_channel(1);
+        let worker=worker.to_owned();
+        thread::Builder::new().name("smart-turn-ipc".into()).spawn(move ||{
+            let mark=|phase:&str|{
+                let next=status.with_extension("tmp");
+                let value=serde_json::json!({"state":phase,"backend":"cpu"});
+                if std::fs::write(&next,value.to_string()).is_ok(){let _=std::fs::rename(next,&status);}
+            };
+            let Ok((0,_))=requests.recv() else {return;};
+            mark("loading");
+            let mut command=Command::new(worker);
+            #[cfg(windows)]
+            command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+            let Ok(mut child)=command.arg("-EsB").arg(path).stdin(Stdio::piped())
+                .stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn() else {mark("unavailable");return;};
+            let mut input=child.stdin.take().unwrap();
+            let mut output=child.stdout.take().unwrap();
+            let owned=Arc::new(Mutex::new(child));
+            let Ok(deadline)=PhraseDeadline::start(owned.clone()) else {
+                let mut kid=owned.lock().unwrap();let _=kid.kill();let _=kid.wait();mark("unavailable");return;
+            };
+            let session=(||->io::Result<()>{
+                deadline.set(DeadlineState::Armed(Instant::now()+Duration::from_secs(20)));
+                let mut hello=[0u8;4];output.read_exact(&mut hello)?;
+                deadline.set(DeadlineState::Idle);
+                if &hello!=b"RDY1"{return Err(io::Error::other("bad Smart Turn startup response"));}
+                mark("ready");
+                warmed.store(true,Ordering::Release);
+                eprintln!("smart-turn worker=ready backend=CPU");
+                for (id,pcm) in requests {
+                    let mut bytes=Vec::with_capacity(pcm.len()*2+4);
+                    bytes.extend_from_slice(&((pcm.len()*2) as u32).to_le_bytes());
+                    for i in pcm { bytes.extend_from_slice(&i.to_le_bytes()); }
+                    let mut out=[0u8;4];
+                    deadline.set(DeadlineState::Armed(Instant::now()+Duration::from_secs(3)));
+                    input.write_all(&bytes)?;output.read_exact(&mut out)?;
+                    deadline.set(DeadlineState::Idle);
+                    if reply.send((id,f32::from_le_bytes(out))).is_err(){break;}
+                }
+                Ok(())
+            })();
+            let _=deadline.stop();
+            warmed.store(false,Ordering::Release);
+            let mut child=owned.lock().unwrap();let _=child.kill();let _=child.wait();
+            if session.is_err(){mark("unavailable");}
+        }).ok()?;
+        Some(Self{send,recv,seq:0,busy:false,enabled,ready})
+    }
+    fn submit(&mut self,pcm:Vec<i16>)->Option<u64>{
+        if self.busy{return None;}
+        self.seq=self.seq.checked_add(1)?;
+        self.send.try_send((self.seq,pcm)).ok()?;
+        self.busy=true;
+        Some(self.seq)
+    }
+    fn poll(&mut self)->Option<(u64,f32)>{
+        let value=self.recv.try_recv().ok()?;
+        self.busy=false;
+        Some(value)
+    }
+}
+fn read_audio(mut stream:TcpStream,blocks:&mpsc::SyncSender<PhraseJob>,count:&Outstanding,mut smart:Option<&mut Smart>)->io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(8)))?;
     let mut input=PhraseInput::new(600,7_000,90);
     let trace=env::var("OBS_LAN_PILOT_TRACE").as_deref()==Ok("1");
+    let experimental=preview_enabled();
+    let mut attempted=None;
+    let mut smart_attempted=None;
+    let mut smart_request=None;
     let mut blocks_read=0u64;
     let mut phrases_cut=0usize;
+    let mut segment_ns=0;
     if trace { eprintln!("speech-trace stage=ingress-connected"); }
     loop{
         let mut raw=[0u8;960*4];
@@ -101,48 +242,276 @@ fn read_audio(mut stream:TcpStream,blocks:&mpsc::SyncSender<Vec<i16>>)->io::Resu
             let final_phrases=input.finish();
             phrases_cut+=final_phrases.len();
             if trace { eprintln!("speech-trace stage=ingress-ended blocks={blocks_read} phrases={phrases_cut}"); }
-            end_audio(blocks,final_phrases);
+            end_audio(blocks,count,final_phrases);
             if matches!(e.kind(),io::ErrorKind::UnexpectedEof|io::ErrorKind::TimedOut|io::ErrorKind::WouldBlock){return Ok(());}
             return Err(e)
         }
         let mut samples=[0.;960];
         for (a,b) in samples.iter_mut().zip(raw.chunks_exact(4)) { *a=f32::from_le_bytes(b.try_into().unwrap()); }
         blocks_read+=1;
-        let ready=input.push(&samples);
+        let started=trace.then(Instant::now);
+        let mut ready=input.push(&samples);
+        if let Some(detector)=smart.as_deref_mut() {
+            let enabled=detector.enabled.load(Ordering::Acquire);
+            if !enabled {smart_request=None; smart_attempted=None;}
+            if let Some((id,score))=detector.poll() {
+                if let Some((old,seg,sent))=smart_request.take() {
+                    let sent:Instant=sent;
+                    if id==old && score.is_finite() && score>=SMART_THRESHOLD &&
+                        sent.elapsed()<Duration::from_millis(270) &&
+                        count.load(Ordering::Acquire)==0 {
+                        if let Some(pcm)=input.smart_commit(seg,SMART_QUIET_MS){
+                            ready.push(pcm);
+                            eprintln!("smart-turn event=cut end_ms={} score={score:.3} at_us={}",seg.end_ms,trace_us());
+                        }
+                    }
+                }
+            }
+            if enabled && detector.ready.load(Ordering::Acquire) && !detector.busy {
+                if let Some(seg)=input.smart_segment(SMART_QUIET_MS) {
+                    if smart_attempted!=Some(seg) {
+                        smart_attempted=Some(seg);
+                        if let Some((_,pcm))=input.smart_snapshot(SMART_QUIET_MS) {
+                            if let Some(id)=detector.submit(pcm) {smart_request=Some((id,seg,Instant::now()));}
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(t)=started {segment_ns+=t.elapsed().as_nanos();}
         phrases_cut+=ready.len();
         if trace && (blocks_read==1 || !ready.is_empty()) {
-            eprintln!("speech-trace stage=ingress-block blocks={blocks_read} phrases={phrases_cut}");
+            eprintln!("speech-trace stage=ingress-block blocks={blocks_read} phrases={phrases_cut} at_us={} segment_us={}", trace_us(), segment_ns/1000);
+            segment_ns=0;
         }
-        end_audio(blocks,ready);
+        if experimental && ready.is_empty() && count.load(Ordering::Acquire)==0 {
+            if let Some(preview)=input.preview(180,&mut attempted) {
+                let _=enqueue(blocks,count,PhraseJob::Preview(preview));
+            }
+        }
+        end_audio(blocks,count,ready);
     }
 }
-fn worker(rx:mpsc::Receiver<Vec<i16>>,pubsub:Broadcast,commands:Vec<String>,ready_flag:Arc<AtomicBool>,model_status:ModelStatus)->io::Result<()>{
+// The single inference worker is allowed to block on its private pipes.
+ // A separate timer kills that exact owned child if an in-flight phrase stalls.
+ // The native supervisor can then restart the radio with its existing URL.
+struct PhraseDeadline {
+    state: Arc<(Mutex<DeadlineState>,Condvar)>,
+    handle:thread::JoinHandle<()>,
+}
+enum DeadlineState { Idle, Armed(Instant), Stopped, Expired }
+impl PhraseDeadline {
+    fn start(child:Arc<Mutex<Child>>) -> io::Result<Self> {
+        let state=Arc::new((Mutex::new(DeadlineState::Idle),Condvar::new()));
+        let watch=state.clone();
+        let handle=thread::Builder::new().name("phrase-deadline".into()).spawn(move ||{
+            let (gate,event)=&*watch;
+            let mut x=gate.lock().unwrap();
+            loop {
+                match *x {
+                    DeadlineState::Idle=>x=event.wait(x).unwrap(),
+                    DeadlineState::Armed(at)=>{
+                        let delay=at.saturating_duration_since(Instant::now());
+                        if delay.is_zero() {
+                            *x=DeadlineState::Expired;
+                            drop(x);
+                            let _=child.lock().unwrap().kill();
+                            return;
+                        }
+                        (x,_)=event.wait_timeout(x,delay).unwrap();
+                    }
+                    DeadlineState::Stopped|DeadlineState::Expired=>return,
+                }
+            }
+        })?;
+        Ok(Self{state,handle})
+    }
+    fn set(&self, next:DeadlineState) {
+        let (gate,event)=&*self.state;
+        let mut x=gate.lock().unwrap();
+        if !matches!(*x, DeadlineState::Expired|DeadlineState::Stopped) { *x=next; }
+        event.notify_one();
+    }
+    fn stop(self)->bool {
+        self.set(DeadlineState::Stopped);
+        let _=self.handle.join();
+        matches!(*self.state.0.lock().unwrap(),DeadlineState::Expired)
+    }
+}
+const PHRASE_WORKER_BUDGET:Duration=Duration::from_secs(30);
+fn settings_snapshot(model_status:&ModelStatus)->Option<(Vec<u8>,String)> {
+    let status=if let Some(path)=env::var_os("OBS_LAN_PILOT_MODEL_STATE"){
+        let file=std::fs::File::open(path).ok()?;
+        let mut status=String::new();
+        file.take(4097).read_to_string(&mut status).ok()?;
+        if status.len()>4096 {return None;}
+        status
+    }else{
+        model_status.lock().ok()?.clone()
+    };
+    if serde_json::from_str::<serde_json::Value>(&status).ok()?["state"]!="ready" {return None;}
+    let file=std::fs::File::open(env::var_os("OBS_LAN_PILOT_SETTINGS")?).ok()?;
+    let mut settings=Vec::new();
+    file.take(8193).read_to_end(&mut settings).ok()?;
+    if settings.len()>8192 || serde_json::from_slice::<serde_json::Value>(&settings).ok()?["translation_engine"]!="argos" {return None;}
+    Some((settings,status))
+}
+struct PendingCount<'a>(&'a Outstanding);
+impl Drop for PendingCount<'_> {
+    fn drop(&mut self) {self.0.fetch_sub(1,Ordering::AcqRel);}
+}
+fn publish(pubsub:&Broadcast,data:&str,trace:bool){
+    if !verify_audio_marker(data){return;}
+    let refresh=stream_part(data)!=Some(1);
+    let captions=refresh.then(||caption_pair(data).map(|text|(text,Instant::now()))).flatten();
+    let seq=pubsub.last.lock().unwrap().push_audio(data,captions,refresh);
+    if trace {eprintln!("speech-trace stage=published seq={seq} at_us={}",trace_us());}
+    pubsub.changed.notify_all();
+}
+fn worker(rx:mpsc::Receiver<PhraseJob>,count:Outstanding,pubsub:Broadcast,commands:Vec<String>,ready_flag:Arc<AtomicBool>,model_status:ModelStatus)->io::Result<()>{
     let mut command=Command::new(&commands[0]);
+    let split_dir=env::var_os("OBS_LAN_PIPER_CHUNKS_DIR").map(std::path::PathBuf::from).or_else(||
+        env::current_exe().ok().and_then(|exe|exe.parent().map(|d|d.join("piper-stream")))
+           .filter(|d|d.join("en_US-ljspeech-medium.decoder.onnx").is_file()));
+    let split=split_dir.is_some();
+    if let Some(dir)=split_dir { command.env("OBS_LAN_PIPER_CHUNKS_DIR",dir); }
     #[cfg(windows)]
     command.creation_flags(0x08000000); // CREATE_NO_WINDOW for the private pilot adapter.
     let mut child=command.args(&commands[1..]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
+    let mut to=child.stdin.take().unwrap();
+    let mut from=BufReader::new(child.stdout.take().unwrap());
+    let child=Arc::new(Mutex::new(child));
+    let watchdog=match PhraseDeadline::start(child.clone()) {
+        Ok(watchdog)=>watchdog,
+        Err(e)=>{let mut child=child.lock().unwrap();let _=child.kill();let _=child.wait();return Err(e);}
+    };
     let result=(||{
-        let mut to=child.stdin.take().unwrap();
-        let mut from=BufReader::new(child.stdout.take().unwrap());
         let ready=read_worker_line(&mut from,&model_status)?;
         if ready.trim()!="READY" {return Err(io::Error::other("local worker unavailable"))}
         eprintln!("pilot: Whisper/Piper ready");
         ready_flag.store(true,Ordering::Release);
-        for phrase in rx{
-            let started=Instant::now();
-            let wav=wav_16k(&phrase);
-            to.write_all(&(wav.len() as u32).to_le_bytes())?;
+        let trace=env::var("OBS_LAN_PILOT_TRACE").as_deref()==Ok("1");
+        let trace_fast=preview_enabled();
+        let mut cached=None::<(Vec<i16>,(Vec<u8>,String),String)>;
+        let mut decode=|phrase:&[i16],preview:bool|->io::Result<String>{
+            let wav=wav_16k(phrase);
+            watchdog.set(DeadlineState::Armed(Instant::now()+PHRASE_WORKER_BUDGET));
+            let len=wav.len() as u32 | if split && preview {1<<31} else {0};
+            to.write_all(&len.to_le_bytes())?;
             to.write_all(&wav)?;to.flush()?;
-            let data=read_worker_line(&mut from,&model_status)?;
+            let mut data=read_worker_line(&mut from,&model_status)?;
+            if split && !preview && stream_part(&data)==Some(0) {
+                publish(&pubsub,&data,trace);
+                data=read_worker_line(&mut from,&model_status)?;
+                if stream_part(&data)!=Some(1) {data.clear();}
+            }
+            watchdog.set(DeadlineState::Idle);
+            Ok(data)
+        };
+        for job in rx {
+            let _pending=PendingCount(&count);
+            let phrase=match job {
+                PhraseJob::Final(phrase)=>phrase,
+                PhraseJob::Preview(phrase)=>{
+                    cached=None;
+                    if let Some(stamp)=settings_snapshot(&model_status) {
+                        let data=decode(&phrase,true)?;
+                        if verify_audio_marker(&data) && serde_json::from_str::<serde_json::Value>(&data).is_ok_and(|v| v["translation_engine"]=="argos") &&
+                            settings_snapshot(&model_status).as_ref()==Some(&stamp) {
+                            cached=Some((phrase,stamp,data));
+                            if trace_fast {eprintln!("speech-trace stage=preview-ready at_us={}",trace_us());}
+                        }
+                    }
+                    continue;
+                }
+            };
+            if trace {eprintln!("speech-trace stage=dequeue at_us={}",trace_us());}
+            let started=Instant::now();
+            let data=match cached.take(){
+                Some((audio,stamp,data)) if audio==phrase && settings_snapshot(&model_status).as_ref()==Some(&stamp)=>{
+                    if trace_fast {eprintln!("speech-trace stage=preview-reused at_us={}",trace_us());}
+                    data
+                },
+                Some(_)=>{
+                    if trace_fast {eprintln!("speech-trace stage=preview-rejected at_us={}",trace_us());}
+                    decode(&phrase,false)?
+                },
+                None=>decode(&phrase,false)?,
+            };
             if !verify_audio_marker(&data){continue}
-            let captions=caption_pair(&data).map(|text|(text,Instant::now()));
-            let mut last=pubsub.lock().unwrap();last.seq+=1;last.data=data.trim().to_string();last.captions=captions;
-            eprintln!("pilot: published segment {}, worker {:.2}s", last.seq,started.elapsed().as_secs_f64());
+            if trace {eprintln!("speech-trace stage=worker-read at_us={}",trace_us());}
+            publish(&pubsub,&data,trace);
+            eprintln!("pilot: published segment, worker {:.2}s",started.elapsed().as_secs_f64());
         }
         Ok::<(),io::Error>(())
     })();
     ready_flag.store(false,Ordering::Release);
-    let _=child.kill();let _=child.wait();result
+    let timed_out=watchdog.stop();
+    let mut child=child.lock().unwrap();
+    let _=child.kill();let _=child.wait();
+    if timed_out {Err(io::Error::new(io::ErrorKind::TimedOut,"local inference phrase exceeded time budget"))} else {result}
+}
+// Keep waiting for a slow client out of the publication lock and bound it
+// across all partial writes of an event. Use readiness, not a retry timer.
+#[cfg(unix)]
+fn wait_writable(c: &TcpStream, timeout_ms: i32) -> io::Result<bool> {
+    use std::os::fd::AsRawFd;
+    use std::ffi::{c_int,c_short};
+    #[cfg(any(target_os="linux",target_os="android"))]
+    type Nfds = std::ffi::c_ulong;
+    #[cfg(not(any(target_os="linux",target_os="android")))]
+    type Nfds = std::ffi::c_uint;
+    #[repr(C)]
+    struct PollFd { fd:c_int, events:c_short, revents:c_short }
+    extern "C" { fn poll(fds:*mut PollFd,count:Nfds,timeout:c_int)->c_int; }
+    let mut fd=PollFd {fd:c.as_raw_fd(),events:0x0004,revents:0};
+    // poll only borrows one initialized descriptor during the call.
+    let ready=unsafe { poll(&mut fd,1,timeout_ms) };
+    match ready { -1=>Err(io::Error::last_os_error()), 0=>Ok(false), _=>Ok(true) }
+}
+#[cfg(windows)]
+fn wait_writable(c: &TcpStream, timeout_ms: i32) -> io::Result<bool> {
+    use std::os::windows::io::AsRawSocket;
+    #[repr(C)]
+    struct PollFd { fd:usize, events:i16, revents:i16 }
+    #[link(name="Ws2_32")]
+    extern "system" {
+        fn WSAPoll(fds:*mut PollFd,count:u32,timeout:i32)->i32;
+        fn WSAGetLastError()->i32;
+    }
+    let mut fd=PollFd {fd:c.as_raw_socket() as usize,events:0x0010,revents:0};
+    // The socket stays alive, and WSAPoll returns before this buffer is dropped.
+    let ready=unsafe { WSAPoll(&mut fd,1,timeout_ms) };
+    match ready { -1=>Err(io::Error::from_raw_os_error(unsafe {WSAGetLastError()})), 0=>Ok(false), _=>Ok(true) }
+}
+const STREAM_WRITE_BUDGET:Duration=Duration::from_millis(750);
+fn write_event(c:&mut TcpStream, data:&[u8], budget:Duration)->io::Result<()> {
+    write_event_with(c,data,budget,wait_writable)
+}
+fn write_event_with<W: Write>(c: &mut W, mut data: &[u8], budget: Duration,
+    wait: impl Fn(&W, i32) -> io::Result<bool>) -> io::Result<()> {
+    let deadline=Instant::now()+budget;
+    while !data.is_empty() {
+        let left=deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {return Err(io::ErrorKind::TimedOut.into());}
+        match c.write(data) {
+            Ok(0)=>return Err(io::ErrorKind::WriteZero.into()),
+            Ok(n)=>data=&data[n..],
+            Err(e) if e.kind()==io::ErrorKind::Interrupted=>{},
+            Err(e) if e.kind()==io::ErrorKind::WouldBlock=>{
+                let ms=left.as_millis().max(1).min(i32::MAX as u128) as i32;
+                match wait(c,ms) {
+                    Ok(true)=>{},
+                    Ok(false) if Instant::now()>=deadline=>return Err(io::ErrorKind::TimedOut.into()),
+                    Ok(false)=>{},
+                    Err(e) if e.kind()==io::ErrorKind::Interrupted=>{},
+                    Err(e)=>return Err(e),
+                }
+            }
+            Err(e)=>return Err(e),
+        }
+    }
+    Ok(())
 }
 fn handle(mut c:TcpStream,state:Broadcast,key:Option<Arc<str>>,model_status:ModelStatus)->io::Result<()>{
     c.set_read_timeout(Some(Duration::from_secs(4)))?;c.set_write_timeout(Some(Duration::from_secs(4)))?;
@@ -184,13 +553,16 @@ fn handle(mut c:TcpStream,state:Broadcast,key:Option<Arc<str>>,model_status:Mode
     // Read through the headers before beginning the long response.
     loop{let mut h=String::new();if reader.read_line(&mut h)?==0||h=="\r\n"{break;}}
     let mut cursor={
-        let last=state.lock().unwrap();
+        let last=state.last.lock().unwrap();
         if caption.is_some() && last.captions.as_ref().is_some_and(|(_,at)|at.elapsed()<Duration::from_secs(3)){
             last.seq.saturating_sub(1)
         }else{last.seq}
     };
-    c.write_all(b"HTTP/1.0 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\nretry: 1000\n: connected\n\n")?;
-    if caption.is_none(){c.write_all(b"event: heartbeat\ndata:{}\n\n")?;}
+    drop(reader);
+    c.set_nonblocking(true)?;
+    write_event(&mut c,b"HTTP/1.0 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\nretry: 1000\n: connected\n\n",STREAM_WRITE_BUDGET)?;
+    if caption.is_none(){write_event(&mut c,b"event: heartbeat\ndata:{}\n\n",STREAM_WRITE_BUDGET)?;}
+    let trace=env::var("OBS_LAN_PILOT_TRACE").as_deref()==Ok("1");
     let mut beat=Instant::now();
     let mut access_tick=Instant::now();
     let mut showing:Option<Instant>=None;
@@ -200,32 +572,43 @@ fn handle(mut c:TcpStream,state:Broadcast,key:Option<Arc<str>>,model_status:Mode
             access_tick=Instant::now();
         }
         let next={
-            let last=state.lock().unwrap();
-            if last.seq<=cursor{None}else{
-                let item=match caption{
-                    Some((role,_))=>last.captions.as_ref().and_then(|(texts,at)|(at.elapsed()<CAPTION_LIFETIME).then(||
-                        (caption_payload(if role==0{&texts.0}else{&texts.1}),Some(*at)))),
-                    None=>Some((last.data.clone(),None)),
-                };
+            let last=state.last.lock().unwrap();
+            if last.seq<=cursor{None}else if let Some((role,_))=caption {
+                let item=last.captions.as_ref().and_then(|(texts,at)|(at.elapsed()<CAPTION_LIFETIME).then(||
+                    (Arc::<str>::from(caption_payload(if role==0{&texts.0}else{&texts.1})),Some(*at))));
                 Some((last.seq,item))
+            }else{
+                if last.audio.front().is_some_and(|(seq,_)|*seq>cursor.saturating_add(1)){
+                    return Err(io::Error::other("radio client exceeded retained event window"));
+                }
+                last.audio.iter().find(|(seq,_)|*seq>cursor).map(|(seq,data)|(*seq,Some((data.clone(),None))))
             }
         };
         if let Some((seq,item))=next{
             cursor=seq;
             if let Some((data,at))=item{
                 let event=if caption.is_some(){"caption"}else{"audio"};
-                write!(c,"id: {seq}\nevent: {event}\ndata: {data}\n\n")?;
+                let frame=format!("id: {seq}\nevent: {event}\ndata: {data}\n\n");
+                write_event(&mut c,frame.as_bytes(),STREAM_WRITE_BUDGET)?;
+                if trace && caption.is_none() {eprintln!("speech-trace stage=sse-write seq={seq} at_us={}",trace_us());}
                 beat=Instant::now();showing=at;
             }
         }
         if showing.is_some_and(|at|at.elapsed()>=CAPTION_LIFETIME){
-            c.write_all(b"event: clear\ndata: {}\n\n")?;showing=None;beat=Instant::now();
+            write_event(&mut c,b"event: clear\ndata: {}\n\n",STREAM_WRITE_BUDGET)?;showing=None;beat=Instant::now();
         }else if beat.elapsed()>Duration::from_secs(3){
-            if caption.is_none(){c.write_all(b"event: heartbeat\ndata:{}\n\n")?;}
-            else{c.write_all(b": waiting\n\n")?;}
+            if caption.is_none(){write_event(&mut c,b"event: heartbeat\ndata:{}\n\n",STREAM_WRITE_BUDGET)?;}
+            else{write_event(&mut c,b": waiting\n\n",STREAM_WRITE_BUDGET)?;}
             beat=Instant::now();
         }
-        thread::sleep(Duration::from_millis(50));
+        // Wait for a new sequence or the next timed obligation. Recheck the
+        // sequence under the same lock so a publish between writes is observed.
+        let mut deadline = beat + Duration::from_secs(3);
+        if !authorized { deadline = deadline.min(access_tick + Duration::from_secs(1)); }
+        if let Some(at) = showing { deadline = deadline.min(at + CAPTION_LIFETIME); }
+        let last = state.last.lock().unwrap();
+        drop(state.changed.wait_timeout_while(last, deadline.saturating_duration_since(Instant::now()),
+                                              |value| value.seq <= cursor).unwrap());
     }
 }
 fn main()->io::Result<()>{
@@ -250,8 +633,10 @@ fn main()->io::Result<()>{
     let ingress=TcpListener::bind(("127.0.0.1",pcm_port))?;
     let http=TcpListener::bind(addr)?;
     let seq=SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
-    let state=Arc::new(Mutex::new(Last{seq,data:String::new(),captions:None}));
+    let state=Arc::new(Publication { last: Mutex::new(Last{seq,audio:std::collections::VecDeque::with_capacity(EVENT_HISTORY),captions:None}), changed: Condvar::new() });
     let (tx,rx)=mpsc::sync_channel(2);
+    let outstanding:Outstanding=Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let worker_count=outstanding.clone();
     let render=state.clone();let command=args[1..].to_vec();
     let ready=Arc::new(AtomicBool::new(false));
     let model_status=Arc::new(Mutex::new(String::from("{\"state\":\"starting\",\"model\":null}")));
@@ -266,8 +651,11 @@ fn main()->io::Result<()>{
             thread::sleep(Duration::from_millis(500));
         });
     }
-    thread::spawn(move||{if let Err(e)=worker(rx,render,command,ready,worker_status){eprintln!("pilot worker: {e}");std::process::exit(2);}});
-    thread::spawn(move||{for stream in ingress.incoming().flatten(){if let Err(e)=read_audio(stream,&tx){eprintln!("pilot input: {e}");}}});
+    thread::spawn(move||{if let Err(e)=worker(rx,worker_count,render,command,ready,worker_status){eprintln!("pilot worker: {e}");std::process::exit(2);}});
+    let mut smart=Smart::start(&args[1]);
+    thread::spawn(move||{for stream in ingress.incoming().flatten(){
+        if let Err(e)=read_audio(stream,&tx,&outstanding,smart.as_mut()){eprintln!("pilot input: {e}");}
+    }});
     eprintln!("pilot: local ingress 127.0.0.1:{pcm_port}, listeners {addr}");
     let permits=Arc::new(std::sync::atomic::AtomicUsize::new(0));
     use std::sync::atomic::Ordering::Relaxed;
@@ -333,4 +721,74 @@ mod overlay_contract {
         assert!(!original.contains("private_audio") && !translated.contains("private_audio"));
         assert_eq!(serde_json::from_str::<serde_json::Value>(&original).unwrap()["text"], "<img src=x onerror=alert(1)>");
     }
+}
+
+#[cfg(test)]
+mod event_writes {
+    use super::*;
+    fn pair()->(TcpStream,TcpStream) {
+        let listener=TcpListener::bind("127.0.0.1:0").unwrap();
+        let peer=TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (sender,_)=listener.accept().unwrap();
+        sender.set_nonblocking(true).unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        (sender,peer)
+    }
+    struct Stalled;
+    impl Write for Stalled {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(io::ErrorKind::WouldBlock.into())
+        }
+        fn flush(&mut self) -> io::Result<()> { Ok(()) }
+    }
+    #[test]
+    fn backpressure_times_out_and_a_fast_socket_receives_the_exact_frame() {
+        // Model a socket that stopped accepting bytes instead of betting on
+        // loopback buffer sizes, which differ across runners and OSes.
+        let (started,ready)=mpsc::sync_channel(1);
+        let blocked=thread::spawn(move||{
+            write_event_with(&mut Stalled,b"pending",Duration::from_millis(200),|_,ms|{
+                let _=started.try_send(());
+                thread::sleep(Duration::from_millis(ms as u64));
+                Ok(false)
+            }).unwrap_err().kind()
+        });
+        ready.recv_timeout(Duration::from_secs(2)).unwrap();
+        let (mut fast,mut read)=pair();
+        assert!(wait_writable(&fast, 100).unwrap());
+        let frame=b"id: 5\nevent: audio\ndata: packet\n\n";
+        write_event(&mut fast,frame,Duration::from_millis(100)).unwrap();
+        let mut output=[0;35];
+        read.read_exact(&mut output[..frame.len()]).unwrap();
+        assert_eq!(&output[..frame.len()],frame);
+        assert_eq!(blocked.join().unwrap(),io::ErrorKind::TimedOut);
+    }
+}
+
+#[cfg(all(test,unix))]
+#[test]
+fn phrase_watchdog_can_disarm_then_unblock_the_exact_hung_worker() {
+    let mut child=Command::new("/bin/sleep").arg("60").stdout(Stdio::piped()).spawn().unwrap();
+    let mut stdout=child.stdout.take().unwrap();
+    let child=Arc::new(Mutex::new(child));
+    let watch=PhraseDeadline::start(child.clone()).unwrap();
+    watch.set(DeadlineState::Armed(Instant::now()+Duration::from_secs(10)));
+    watch.set(DeadlineState::Idle);
+    assert!(child.lock().unwrap().try_wait().unwrap().is_none());
+    watch.set(DeadlineState::Armed(Instant::now()+Duration::from_millis(100)));
+    assert_eq!(stdout.read(&mut [0;1]).unwrap(),0);
+    assert!(watch.stop());
+    assert!(!child.lock().unwrap().wait().unwrap().success());
+}
+
+#[test]
+fn radio_history_retains_both_parts_and_bounds_lag() {
+    let mut last=Last{seq:0,audio:Default::default(),captions:None};
+    assert_eq!(last.push_audio("first",None,true),1);
+    assert_eq!(last.push_audio("rest",None,false),2);
+    assert_eq!(&*last.audio.front().unwrap().1,"first");
+    assert_eq!(&*last.audio.back().unwrap().1,"rest");
+    for _ in 0..30 {last.push_audio("frame",None,true);}
+    assert_eq!(last.audio.len(),EVENT_HISTORY);
+    assert_eq!(last.audio.front().unwrap().0,9);
 }

@@ -1,4 +1,5 @@
 """Validate a pkgutil-expanded Apple Silicon package without installing it."""
+import hashlib
 import plistlib
 import sys
 from pathlib import Path
@@ -79,6 +80,20 @@ def verify(expanded, version, *, thin=False, arch="arm64"):
         )
     for addition in ("models", "voice", "argos"):
         assert not (runtime / addition).exists(), "Model data must stay outside the package"
+    smart = runtime / "smart-turn"
+    smart_model = smart / "smart-turn-v3.2-cpu.onnx"
+    if smart.exists():
+        assert arch == "arm64" and not smart.is_symlink()
+        assert {p.name for p in smart.iterdir()} == {
+            "score_pipe.py", "whisper_features_upstream.py", "LICENSE",
+            "LICENSE.pipecat-features", "LICENSE.apache-2.0", smart_model.name,
+        }
+        assert all(p.is_file() and not p.is_symlink() for p in smart.iterdir())
+        assert smart_model.stat().st_size == 8679182
+        with smart_model.open("rb") as file:
+            assert hashlib.file_digest(file, "sha256").hexdigest() == (
+                "2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f"
+            )
     for entry in payload.rglob("*"):
         if entry.is_symlink():
             assert entry.resolve(strict=True).is_relative_to(runtime.resolve()), "Non-relocatable payload symlink"
@@ -100,7 +115,7 @@ def verify(expanded, version, *, thin=False, arch="arm64"):
             model = (name.startswith("ggml-") and name.endswith(".bin")) or "argos-es-en" in name
             voice = ("lessac" in name or "ljspeech" in name) and ".onnx" in name
             assert not (model or voice), "Unexpected model data"
-            if thin and entry != wheel:
+            if thin and entry not in (wheel, smart_model):
                 assert not name.endswith((".whl", ".so", ".dylib", ".onnx")), "Unexpected third-party runtime"
     return plugin
 
