@@ -293,6 +293,7 @@ static void capture_defaults(obs_data_t *settings) {
     obs_data_set_default_string(settings, "translation_engine", "whisper");
 #if defined(__APPLE__) && defined(OBS_LAN_BUNDLED_COMPANION)
     obs_data_set_default_bool(settings, "experimental_silero", false);
+    obs_data_set_default_bool(settings, "experimental_smart_turn", false);
 #endif
 #endif
 }
@@ -316,6 +317,7 @@ static void capture_update(void *opaque, obs_data_t *settings) {
 #endif
 #if defined(__APPLE__) && defined(OBS_LAN_BUNDLED_COMPANION)
     obs_data_set_bool(data, "experimental_silero", obs_data_get_bool(settings, "experimental_silero"));
+    obs_data_set_bool(data, "experimental_smart_turn", obs_data_get_bool(settings, "experimental_smart_turn"));
 #endif
     if (!obs_data_save_json_safe(data, path, "tmp", NULL))
         blog(LOG_WARNING, "LAN Interpreter: could not save pilot settings");
@@ -581,6 +583,12 @@ static obs_properties_t *capture_properties(void *opaque) {
             obs_property_set_long_description(filter, "Segunda deteccion de voz para la traduccion. No cambia el audio original ni separa voces de instrumentos.");
         }
         bfree(silero);
+        char *smart=obs_module_file("native-runtime/smart-turn/smart-turn-v3.2-cpu.onnx");
+        if (smart && os_file_exists(smart)) {
+            obs_property_t *turn=obs_properties_add_bool(p,"experimental_smart_turn","Smart Turn (experimental, CPU)");
+            obs_property_set_long_description(turn,"Prueba cortes tempranos. Si no hay un resultado a tiempo, mantiene el respaldo de 600 ms. No cambia el audio original.");
+        }
+        bfree(smart);
 #endif
 #ifdef OBS_LAN_THIN_COMPANION
         obs_property_t *runtime_retry = obs_properties_add_button(

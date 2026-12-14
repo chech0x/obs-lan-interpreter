@@ -46,9 +46,76 @@ impl PhraseInput {
         }
         result
     }
+    pub fn preview(&self, quietly_for_ms:u64, attempted:&mut Option<u64>)->Option<Vec<i16>> {
+        let p=self.detector.preview(quietly_for_ms)?;
+        let span=p.end_ms-p.start_ms;
+        if *attempted==Some(p.start_ms) || !(400..=3000).contains(&span) {return None;}
+        let a=usize::try_from((p.start_ms-self.start_ms)*16).ok()?;
+        let b=usize::try_from((p.end_ms-self.start_ms)*16).ok()?;
+        *attempted=Some(p.start_ms);
+        Some(self.data.range(a..b).copied().collect())
+    }
+    pub fn smart_snapshot(&self, quiet:u64)->Option<(crate::Segment,Vec<i16>)> {
+        let p=self.detector.preview(quiet)?;
+        if p.end_ms-p.start_ms<400 { return None; }
+        let a=((p.start_ms.max(self.clock_ms.saturating_sub(8000))-self.start_ms)*16) as usize;
+        Some((p,self.data.range(a..).copied().collect()))
+    }
+    pub fn smart_segment(&self, quiet:u64)->Option<crate::Segment> {
+        self.detector.preview(quiet).filter(|p|p.end_ms-p.start_ms>=400)
+    }
+    pub fn smart_commit(&mut self, exact:crate::Segment,quiet:u64)->Option<Vec<i16>> {
+        let p=self.detector.take_early(exact,quiet)?;
+        let a=((p.start_ms-self.start_ms)*16) as usize;
+        let b=((p.end_ms-self.start_ms)*16) as usize;
+        Some(self.data.range(a..b).copied().collect())
+    }
     pub fn finish(&mut self)->Vec<Vec<i16>> {
         let mut result=Vec::new();
         for _ in 0..self.pause_ms.div_ceil(20) {result.extend(self.push(&[0.;960]));}
         result
+    }
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+    #[test]
+    fn early_cut_preserves_samples_and_never_recuts_or_commits_resumed_speech() {
+        let mut i=PhraseInput::new(600,7000,90);
+        for _ in 0..30 { i.push(&[0.4;960]); }
+        for _ in 0..15 { i.push(&[0.;960]); }
+        let (early,_)=i.smart_snapshot(300).unwrap();
+        i.push(&[0.3;960]);
+        assert!(i.smart_commit(early,300).is_none());
+        for _ in 0..15 { i.push(&[0.;960]); }
+        let (valid,_)=i.smart_snapshot(300).unwrap();
+        let mut attempted=None;
+        let expected=i.preview(300,&mut attempted).unwrap();
+        assert_eq!(i.smart_commit(valid,300),Some(expected));
+        assert!(i.finish().is_empty());
+    }
+    #[test]
+    fn preview_uses_exact_final_pcm_and_is_one_shot() {
+        let mut i=PhraseInput::new(600,7000,90);
+        for _ in 0..30 {assert!(i.push(&[0.4;960]).is_empty());}
+        for _ in 0..9 {assert!(i.push(&[0.;960]).is_empty());}
+        let mut attempted=None;
+        let early=i.preview(180,&mut attempted).unwrap();
+        assert!(i.preview(180,&mut attempted).is_none());
+        for _ in 0..20 {assert!(i.push(&[0.;960]).is_empty());}
+        assert_eq!(i.push(&[0.;960]),vec![early]);
+    }
+    #[test]
+    fn speech_return_changes_final_pcm_without_second_preview() {
+        let mut i=PhraseInput::new(600,7000,90);
+        for _ in 0..30 {i.push(&[0.4;960]);}
+        for _ in 0..9 {i.push(&[0.;960]);}
+        let mut attempted=None;
+        let early=i.preview(180,&mut attempted).unwrap();
+        for _ in 0..15 {i.push(&[0.3;960]);}
+        for _ in 0..9 {i.push(&[0.;960]);}
+        assert!(i.preview(180,&mut attempted).is_none());
+        assert_ne!(i.finish(),vec![early]);
     }
 }

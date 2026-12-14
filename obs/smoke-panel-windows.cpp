@@ -11,6 +11,7 @@
 #include <QLineEdit>
 #include <QMainWindow>
 #include <QPushButton>
+#include <QProgressBar>
 #include <QLabel>
 #include <QPixmap>
 #include <QTemporaryDir>
@@ -88,6 +89,19 @@ int main(int argc, char **argv)
         !model->text().contains("Small")) return 28;
     copy->click();
     if (QApplication::clipboard()->text() != link->text()) return 7;
+    auto *smart=panel->findChild<QLabel*>("listen-smart-turn");
+    auto *bar=panel->findChild<QProgressBar*>("smart-turn-preparing");
+    if (!smart || !bar || !bar->isHidden() || !smart->text().contains("desactivado")) return 30;
+    put(work.filePath("settings.json"), R"({"experimental_smart_turn":true})");
+    put(work.filePath("smart-turn.json"), R"({"state":"loading"})");
+    lan_windows_refresh_dock(panel);
+    if (bar->isHidden() || bar->minimum()!=0 || bar->maximum()!=0 || !smart->text().startsWith("Preparando")) return 31;
+    put(work.filePath("smart-turn.json"), R"({"state":"ready"})");
+    lan_windows_refresh_dock(panel);
+    if (!bar->isHidden() || !smart->text().contains("CPU")) return 32;
+    put(work.filePath("smart-turn.json"), R"({"state":"unavailable"})");
+    lan_windows_refresh_dock(panel);
+    if (!bar->isHidden() || !smart->text().contains("600 ms")) return 33;
     put(work.filePath("settings.json"), "{}");
     QImage publicBitmap(20,20,QImage::Format_RGB32);
     publicBitmap.fill(Qt::white);
