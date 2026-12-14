@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event, Thread
+from unittest.mock import patch
 from time import monotonic, sleep
 import unittest
 from uuid import uuid4
@@ -24,7 +26,16 @@ class TranscriptRecordingTests(unittest.TestCase):
                        documents=str(self.documents if documents is None else documents))
         temporary = self.work / "request.tmp"
         temporary.write_text(json.dumps(request), encoding="utf-8")
-        temporary.replace(self.work / REQUEST)
+        until = monotonic() + 1
+        while True:
+            try:
+                temporary.replace(self.work / REQUEST)
+                break
+            except PermissionError:
+                # Windows may briefly deny replace while the polling reader has it open.
+                if monotonic() >= until:
+                    raise
+                sleep(0.01)
         return request["id"]
 
     def wait_for(self, **fields):
@@ -53,6 +64,39 @@ class TranscriptRecordingTests(unittest.TestCase):
             "obs-interpreter_20261214-122543-123_original.txt": "Qu\u00e9 bac\u00e1n\nGracias Se\u00f1or\n",
             "obs-interpreter_20261214-122543-123_traducido.txt": "How cool\nThank you, Lord\n",
         })
+
+    def test_slow_disk_does_not_block_the_speech_producer(self):
+        self.wait_for(id=self.send("start"), state="recording")
+        disk_entered = Event()
+        release_disk = Event()
+        producer_done = Event()
+        write_pair = self.recorder._write_pair
+
+        def slow_write(pair):
+            disk_entered.set()
+            if not release_disk.wait(5):
+                raise OSError("fixture write timed out")
+            write_pair(pair)
+
+        def submit_more():
+            for i in range(20):
+                self.recorder.submit(f"Texto {i}", f"Text {i}")
+            producer_done.set()
+
+        with patch.object(self.recorder, "_write_pair", side_effect=slow_write):
+            self.recorder.submit("Primero", "First")
+            producer = Thread(target=submit_more, daemon=True)
+            try:
+                self.assertTrue(disk_entered.wait(2))
+                producer.start()
+                self.assertTrue(producer_done.wait(1), "Producer waited for a blocked writer")
+            finally:
+                release_disk.set()
+                if producer.ident is not None:
+                    producer.join(timeout=2)
+            self.wait_for(id=self.send("stop"), state="idle", detail="saved")
+        for path in self.documents.iterdir():
+            self.assertEqual(len(path.read_text(encoding="utf-8").splitlines()), 21)
 
     def test_same_timestamp_doesnt_overwrite_previous_session(self):
         for text in ("first", "second"):

@@ -196,7 +196,15 @@ def run(feeder, module, data, work, state_root, ip, pcm, *, offline):
             temp = session / "transcript-fixture.new"
             temp.write_text(json.dumps(dict(id=token, action=action, documents=str(documents.resolve()),
                                             stamp="20261214-122543-123")), encoding="utf-8")
-            temp.replace(session / "transcript-request.json")
+            deadline = time.monotonic() + 1
+            while True:
+                try:
+                    temp.replace(session / "transcript-request.json")
+                    break
+                except PermissionError:
+                    if time.monotonic() >= deadline:
+                        raise
+                    time.sleep(.01)
             expected = "recording" if action == "start" else "idle"
             def acknowledged():
                 reply = json.loads((session/"transcript-status.json").read_text(encoding="utf-8"))
