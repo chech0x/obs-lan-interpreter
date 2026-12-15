@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory=$true)][string]$Work,
     [switch]$FullProduct,
     [string]$CudaExtensionDir,
-    [string]$CudaSourceDist
+    [string]$CudaSourceDist,
+    [ValidateSet('cpu','cuda')][string]$ExpectedBackend = 'cpu'
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -19,13 +20,13 @@ $owner = Join-Path $bin 'windows-owner.exe'
 $receipt = Join-Path $bin 'thin-build.json'
 $pilot = Join-Path $repo 'target/release/pilot.exe'
 $cudaPackage = @()
-$expectedBackend = 'cpu'
+$testBackend = 'cpu'
 if ($CudaExtensionDir) {
     if (!$FullProduct) { throw 'CUDA packages require the full product rehearsal' }
     if (!$CudaSourceDist) { throw 'CUDA packages require the corresponding pinned upstream source' }
     $cudaPackage = @('--cuda-extension-dir', (Resolve-Path -LiteralPath $CudaExtensionDir).ProviderPath,
                      '--cuda-source-dist', (Resolve-Path -LiteralPath $CudaSourceDist).ProviderPath)
-    $expectedBackend = 'cuda'
+    $testBackend = $ExpectedBackend
 } elseif ($CudaSourceDist) {
     throw 'Provide a CUDA extension with its upstream source, or neither'
 }
@@ -82,6 +83,6 @@ if ($FullProduct) {
     $isolated = Join-Path $local ('oi' + [Guid]::NewGuid().ToString('N').Substring(0,4))
     $testPython = (Get-Command python).Source
     & $testPython -B (Join-Path $repo 'scripts/record_runtime_evidence.py') $zip windows-x64 `
-        $testPython -B (Join-Path $repo 'pilot/check_windows_product_zip.py') $zip (Join-Path $bin 'feed-native.exe') $isolated --expect-whisper-backend $expectedBackend
+        $testPython -B (Join-Path $repo 'pilot/check_windows_product_zip.py') $zip (Join-Path $bin 'feed-native.exe') $isolated --expect-whisper-backend $testBackend
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }

@@ -123,9 +123,9 @@ def confirm_backend(model, expected):
     return True
 
 
-def run(feeder, module, data, work, state_root, ip, pcm, *, offline, expected_backend):
+def run(feeder, module, data, work, state_root, ip, pcm, *, offline, expected_backend, force_cpu=False):
     require_idle(ip)
-    phase_name = "offline-warm" if offline else "cold"
+    phase_name = "offline-cpu-fallback" if force_cpu else ("offline-warm" if offline else "cold")
     controls = work / phase_name
     controls.mkdir()
     (controls/"windows-product-budget").touch()
@@ -135,6 +135,8 @@ def run(feeder, module, data, work, state_root, ip, pcm, *, offline, expected_ba
     env.update(LOCALAPPDATA=str(state_root.parent),HOME=str(state_root.parent),
                OBS_LAN_FIXTURE_REQUIRE_KEY="1",OBS_LAN_FIXTURE_MODEL="base",
                OBS_LAN_PILOT_TRACE="1")
+    if force_cpu:
+        env["OBS_LAN_WHISPER_GPU"] = "cpu"
     if offline:
         env.update(HTTP_PROXY=PROXY,HTTPS_PROXY=PROXY,ALL_PROXY=PROXY,NO_PROXY="")
     opener = build_opener(ProxyHandler({}))
@@ -338,6 +340,9 @@ def main():
     assert len(cold)>=4 and any(n.startswith("argos-overlay") for n in cold), sorted(cold)
     run(a.feeder,module,data,a.work,state_root,ip,pcm,offline=True,expected_backend=a.expect_whisper_backend)
     assert fingerprint(state_root)==cold, "Offline-warm rebuilt the verified cache"
+    if a.expect_whisper_backend == "cuda":
+        run(a.feeder,module,data,a.work,state_root,ip,pcm,offline=True,expected_backend="cpu",force_cpu=True)
+        assert fingerprint(state_root)==cold, "CPU fallback rebuilt the verified cache"
     print("Exact Windows package cold and offline-proxy warm passed.",flush=True)
 
 

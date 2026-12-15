@@ -38,6 +38,21 @@ class ThinWindowsPackage(unittest.TestCase):
             with self.subTest(marker=raw),self.assertRaisesRegex(ValueError,"Fixture hook"):
                 assert_no_fixture({**clean,path:clean[path]+raw})
 
+    def test_normal_zip_cannot_omit_acceleration_inventory(self):
+        for scope in ("Private Windows x64 thin checkout", "Native release candidate v0.0.5"):
+            with self.subTest(scope=scope), TemporaryDirectory() as tmp:
+                path = Path(tmp) / "without-cuda.zip"
+                with zipfile.ZipFile(path, "w") as archive:
+                    for name in FILES:
+                        archive.writestr(name, "fixture")
+                    for name, dll in BINARIES.items():
+                        archive.writestr(name, header(dll=dll))
+                    archive.writestr(BUILD_FILE, json.dumps({
+                        "scope": scope, "native_build": {"mode": "private-no-fixture"},
+                    }))
+                with self.assertRaisesRegex(ValueError, "must include CUDA"):
+                    verify_zip(path)
+
     def test_closed_manifest_refuses_wheels_weights_and_extra_exes(self):
         for extra in ("python.exe","imageio_ffmpeg.whl","models/voice.onnx"):
             with self.subTest(extra=extra),TemporaryDirectory() as tmp:

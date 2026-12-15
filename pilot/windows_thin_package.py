@@ -110,17 +110,19 @@ def verify_zip(path):
             raise ValueError("Invalid CUDA payload size")
         if archive.testzip() is not None:
             raise ValueError("Thin ZIP payload CRC mismatch")
+        receipt = json.loads(archive.read(BUILD_FILE))
+        native = receipt.get("native_build")
+        if (native or str(receipt.get("scope", "")).startswith("Native release candidate ")) and not has_cuda:
+            raise ValueError("Normal Windows package must include CUDA; CPU is a runtime fallback")
         verify_payload("windows-x64", lambda name: archive.read(DATA+"native-runtime/"+name))
         for key, dll in BINARIES.items():
             windows_pe(archive.read(key), dll=dll)
         for name, digest in (("LICENSE", LICENSE), ("RUST-STDLIB-COPYRIGHT.html", NOTICE)):
             if hashlib.sha256(archive.read(name)).hexdigest() != digest:
                 raise ValueError("ZIP legal notice mismatch")
-        receipt = json.loads(archive.read(BUILD_FILE))
         if has_cuda:
-            native = receipt.get("native_build") or {}
-            if receipt.get("scope") != "Private Windows x64 thin checkout" or native.get("mode") != "private-no-fixture":
-                raise ValueError("Optional CUDA payload is allowed in private non-fixture builds only")
+            if not native or native.get("mode") != "private-no-fixture":
+                raise ValueError("CUDA payload requires a normal non-fixture build")
             if receipt.get("cuda_upstream") != CUDA_SOURCE:
                 raise ValueError("CUDA source provenance is missing")
             verify_cuda_payload(archive.read)
@@ -183,9 +185,11 @@ def draft(work, module, pilot, owner, build_record=None, cuda_extension_dir=None
     if tag and not native_receipt:
         raise ValueError("Native release cannot include a fixture")
     cuda_source_bytes = None
+    if native_receipt and not cuda_extension_dir:
+        raise ValueError("Normal Windows package must include CUDA; CPU is a runtime fallback")
     if cuda_extension_dir:
-        if tag or not native_receipt:
-            raise ValueError("Optional CUDA extension is limited to private non-fixture packages")
+        if not native_receipt:
+            raise ValueError("CUDA payload requires a normal non-fixture build")
         files.update(cuda_payload(cuda_extension_dir))
         cuda_source_bytes, notices = cuda_upstream(cuda_source_dist)
         files.update(notices)

@@ -29,7 +29,7 @@ $toolkit = (Resolve-Path -LiteralPath $env:CUDA_PATH).ProviderPath
 $nvcc = Join-Path $toolkit 'bin/nvcc.exe'
 $cuobjdump = Join-Path $toolkit 'bin/cuobjdump.exe'
 $nvccVersion = Invoke-Checked $nvcc @('--version')
-if (($nvccVersion -join "`n") -notmatch 'release 12\.') { throw 'CUDA Toolkit major version 12 is required' }
+if (($nvccVersion -join "`n") -notmatch '\bV12\.6\.68\b') { throw 'CUDA Toolkit 12.6 Update 1 (NVCC 12.6.68) is required' }
 
 $sass = @('75','80','86','89','90')
 $ptx = @('90')

@@ -27,6 +27,28 @@ y los dos SHA-256 de la misma ejecución. El proyecto usa GPL-3.0-o-posterior;
 consulta LICENSE y el aviso de Rust. OBS y los componentes descargados aparte
 no forman parte del ZIP y conservan sus licencias.
 
+## Aceleración de Whisper
+
+El mismo ZIP de Windows x64 incluye un backend CUDA para varias generaciones
+de NVIDIA y el arranque normal en CPU. Interpreter detecta la capacidad y las
+bibliotecas CUDA 12 compatibles que ya estén instaladas. El panel indica el
+motor efectivo. Si no puede cargar CUDA, utiliza CPU; el plugin no instala
+controladores ni el Toolkit. No hay un ZIP distinto por GPU.
+
+Para compilar, usa Windows x64, Visual Studio 2022 con C++ y CMake, Python 3.12,
+Rust 1.100.1 y CUDA Toolkit 12.6 Update 1 (NVCC 12.6.68). El script
+`obs/setup-windows-cuda-toolkit.ps1` prepara el Toolkit de compilación sin
+instalar el controlador; no se ejecuta al instalar el plugin.
+GitHub Actions y una compilación local usan el mismo comando del repositorio:
+
+```powershell
+./obs/build-windows-product.ps1 -Work C:/ruta/nueva/interpreter-build
+```
+
+En un equipo NVIDIA de pruebas, agrega `-ExpectedBackend cuda` para exigir
+inferencia CUDA y probar además el modo CPU con ese mismo ZIP. La opción no
+cambia el contenido del paquete. El runner estándar sin GPU valida solo CPU.
+
 ## Panel de radio
 En OBS 33 para Windows abre **Paneles → OBS LAN Interpreter**. Arrastra la
 barra del panel fuera de OBS para dejarlo flotando o vuelve a acoplarlo.

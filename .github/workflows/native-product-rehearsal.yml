@@ -54,7 +54,7 @@ jobs:
   native:
     needs: metadata
     name: ${{ matrix.platform }} full package
-    timeout-minutes: 50
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
@@ -83,6 +83,8 @@ jobs:
         run: python -B -m unittest discover -s pilot -p test_feature_resources.py
       - name: Test CUDA inventory and capability dispatch
         run: python -B -m unittest discover -s pilot -p test_whisper_windows.py
+      - name: Require CUDA in the normal Windows ZIP
+        run: python -B -m unittest discover -s pilot -p test_windows_thin_package.py
       - name: Test Metal admission and rejection of corrupt inference
         run: python -B -m unittest discover -s pilot -p test_metal_qualification.py
       - name: Test local transcript sessions and separate UTF-8 files
@@ -98,20 +100,10 @@ jobs:
         run: python -B pilot/test_settings_contract.py
       - name: Test translation routing and Argos with dependency doubles
         run: python -B pilot/test_mac_translation.py
-      - name: Authenticate and extract the matching OBS Windows host
+      - name: Provision the pinned Windows CUDA compiler (no GPU driver)
         if: matrix.platform == 'windows-x64'
         shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          if ($env:PROCESSOR_ARCHITECTURE -cne 'AMD64') { throw 'Expected hosted Windows x64' }
-          $zip = python -B scripts/fetch_obs.py windows-x64
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $hostDir = Join-Path $env:RUNNER_TEMP 'obs-x64-host'
-          Expand-Archive -LiteralPath $zip -DestinationPath $hostDir
-          $dll = @(Get-ChildItem -LiteralPath $hostDir -Filter obs.dll -File -Recurse |
-            Where-Object { $_.Directory.Name -eq '64bit' -and $_.Directory.Parent.Name -eq 'bin' })
-          if ($dll.Count -ne 1) { throw 'Expected exactly one bin/64bit/obs.dll in the pinned host' }
-          "OBS_HOST_DIR=$($dll[0].Directory.Parent.Parent.FullName)" >> $env:GITHUB_ENV
+        run: ./obs/setup-windows-cuda-toolkit.ps1 -DownloadDirectory $env:RUNNER_TEMP
       - name: Exercise native Windows product ZIP, cold and offline-warm
         if: matrix.platform == 'windows-x64'
         shell: pwsh
@@ -120,8 +112,6 @@ jobs:
           cargo fetch --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked --offline
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo build --locked --offline --release --bin pilot
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B pilot/test_notice_checkout.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -154,13 +144,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B pilot/test_model_state_sharing.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ./obs/rehearse-windows.ps1 -ObsRoot $env:OBS_HOST_DIR -Work (Join-Path $env:RUNNER_TEMP 'product') -FullProduct
+          ./obs/build-windows-product.ps1 -Work (Join-Path $env:RUNNER_TEMP 'windows-native')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Stage the exact Windows ZIP and its corresponding source
         if: matrix.platform == 'windows-x64' && needs.metadata.outputs.tag != ''
         shell: pwsh
         run: |
-          $base = Join-Path $env:RUNNER_TEMP 'product/packages/obs-lan-interpreter-windows-x64-private'
+          $base = Join-Path $env:RUNNER_TEMP 'windows-native/product/packages/obs-lan-interpreter-windows-x64-private'
           python -B scripts/stage_native_pair.py "$base.zip" "$base-source.tar.gz" (Join-Path $env:RUNNER_TEMP 'native-release') windows-x64
           exit $LASTEXITCODE
       - name: Exercise extracted Apple Silicon thin PKG, cold and offline-warm

@@ -55,10 +55,15 @@ class HostedRehearsal(unittest.TestCase):
                                  ("macos-x86_64","macos-26-intel")):
             self.assertIn(f"- platform: {platform}\n            runner: {runner}",text)
             self.assertIn(f"if: matrix.platform == '{platform}'",text)
-        for recipe in ("scripts/fetch_obs.py windows-x64","rehearse-windows.ps1",
-                       "-FullProduct","pilot/check-native-ci.sh","pilot/check-intel-ci.sh",
+        for recipe in ("obs/build-windows-product.ps1","obs/setup-windows-cuda-toolkit.ps1",
+                       "pilot/check-native-ci.sh","pilot/check-intel-ci.sh",
                        "OBS_LAN_CI_NATIVE_THIN_ARGOS: '1'","OBS_LAN_CI_THIN_SOURCE_RECEIPT: '1'"):
             self.assertIn(recipe,text)
+        windows = (ROOT / "obs/build-windows-product.ps1").read_text(encoding="utf8")
+        for step in ("scripts/fetch_obs.py windows-x64", "pilot/build-windows-whisper-cuda.ps1",
+                     "rehearse-windows.ps1", "-CudaExtensionDir", "-FullProduct"):
+            self.assertIn(step, windows)
+        self.assertNotIn("rehearse-windows.ps1", text)
         self.assertNotRegex(text,r"continue-on-error|-PackageVersion|--fixture|sign-macos\.sh")
 
 if __name__ == "__main__":
