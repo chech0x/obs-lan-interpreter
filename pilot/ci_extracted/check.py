@@ -141,7 +141,8 @@ def exercise(exe, pkg_plugin, scratch, voice, weights, *, mode="bundled", argos=
         pcm = port()
     env = {k:v for k,v in os.environ.items() if not k.startswith("OBS_LAN_")}
     env.update(HOME=str(root), ONLY_CI_EXTRACTED_INTERPRETER="1", ONLY_CI_HTTP=str(http),
-               OBS_LAN_PILOT_PCM_PORT=str(pcm), OBS_LAN_FIXTURE_MODEL="base")
+               OBS_LAN_PILOT_PCM_PORT=str(pcm), OBS_LAN_FIXTURE_MODEL="base",
+               OBS_LAN_MAC_WHISPER_BACKEND="cpu")
     if mode != "thin-cold":
         for key in ("http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
             env[key] = "http://127.0.0.1:1"

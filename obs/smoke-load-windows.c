@@ -2,7 +2,9 @@
 #include <obs.h>
 #include <util/bmem.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include "check-filter-parity.h"
 int main(int argc,char **argv) {
     if (argc!=3) return 2;
     if (!obs_startup("en-US",NULL,NULL)) return 3;
@@ -15,6 +17,8 @@ int main(int argc,char **argv) {
     char *owner=obs_find_module_file(module,"native-runtime/windows-owner.exe");
     char *bootstrap=obs_find_module_file(module,"native-runtime/bootstrap/windows-runtime.ps1");
     int ready=found && owner && bootstrap;
+    if (getenv("OBS_LAN_CHECK_FILTER_PARITY"))
+        ready = lan_check_filter_parity(module) && ready;
     bfree(owner); bfree(bootstrap);
     if (ready) puts("Production libOBS plugin and thin resources loaded without starting a companion");
     obs_shutdown();

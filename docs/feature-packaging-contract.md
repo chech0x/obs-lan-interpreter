@@ -1,0 +1,10 @@
+# Feature packaging contract
+Register each Interpreter feature once in `pilot/feature-resources.json`. Each entry declares `scope` and `resources`. Scope values are `all`, `windows`, `macos`, `linux`, or an exact target such as `macos-arm64` or `macos-x86_64`. Non-transversal features require a reason. A resource key is a path inside `native-runtime`; its value is a retained repository source. Linux scopes are understood by the registry but do not introduce a Linux release job.
+
+Windows ZIP and macOS PKG packaging consume the same resource selection. Required files must exist, and the verification of extracted artifacts checks the exact Silero and Smart Turn ONNX digests. The published-artifact rehearsal also checks the real OBS filter exposes both enabled boolean controls when bundled. Validate actual inference and acceleration separately on native hosts; the registry establishes what must be included, not what hardware is present on a particular computer. CPU is a supported backend; this change does not redistribute the private CUDA extension.
+
+The vendored Silero v6.2.3 ONNX and its MIT notice come from upstream commit `5cd7945676eb32225748052e2e6a0580e4686a08` of [Silero VAD](https://github.com/snakers4/silero-vad/tree/5cd7945676eb32225748052e2e6a0580e4686a08). The worker authenticates the same fixed digest before use.
+
+Native Intel and Apple Silicon try Metal only on a non-virtual macOS host unless CPU is explicitly requested. GPU and CPU subprocesses decode fixed synthetic audio before Metal can be selected. A failed, suspect or timed-out result stays on CPU. The live worker independently checks its backend and a native crash opts this session out on worker restart. Hosted package smoke explicitly selects CPU; physical GPU support requires separate confirmation.
+
+Qualification is asynchronous and runs on model load/change, not for every phrase. It adds cold/startup work (at most 60 seconds for Metal and 90 seconds for the CPU reference before falling back); transcription itself does not acquire this extra latency. Native physical Intel/Radeon and Apple Silicon results are not verified by the hosted CPU release check.

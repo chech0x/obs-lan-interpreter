@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Scratch only: build the missing Intel CPU wheel from the exact upstream sdist.
+# Scratch only: build the Intel CPU/Metal wheel from the exact upstream sdist.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ "${GITHUB_ACTIONS:-}" == true && "${OBS_LAN_CI_NATIVE_SMOKE:-}" == 1 &&
@@ -45,7 +45,7 @@ download 5df897e5dd9d9f16804fc937bd85b9f5880a0b29a55f8843585e0e03d76195e5 \
     HOME="$scratch/home" LANG=C LC_ALL=C \
     SETUPTOOLS_SCM_PRETEND_VERSION=1.5.1 MACOSX_DEPLOYMENT_TARGET=14.0 \
     ARCHFLAGS="-arch x86_64" CMAKE_GENERATOR="Unix Makefiles" CMAKE_BUILD_PARALLEL_LEVEL=4 \
-    CMAKE_ARGS="-DBUILD_SHARED_LIBS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DGGML_NATIVE=OFF -DGGML_METAL=OFF -DGGML_OPENMP=OFF -DGGML_CCACHE=OFF -DGGML_BACKEND_DL=OFF -DWHISPER_COREML=OFF -DGGML_AVX2=OFF -DGGML_FMA=OFF -DGGML_F16C=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=OFF -DWHISPER_BUILD_SERVER=OFF" \
+    CMAKE_ARGS="-DBUILD_SHARED_LIBS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DGGML_NATIVE=OFF -DGGML_METAL=ON -DGGML_OPENMP=OFF -DGGML_CCACHE=OFF -DGGML_BACKEND_DL=OFF -DWHISPER_COREML=OFF -DGGML_AVX2=OFF -DGGML_FMA=OFF -DGGML_F16C=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=OFF -DWHISPER_BUILD_SERVER=OFF" \
     "$py" -E -s -B -m pip --isolated wheel --no-index --no-deps --no-build-isolation --no-cache-dir \
     --wheel-dir "$scratch/wheels" "$sdist" >&2)
 wheel="$scratch/wheels/pywhispercpp-1.5.1-cp312-cp312-macosx_14_0_x86_64.whl"
@@ -62,6 +62,7 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
     assert arch == "x86_64", arch
     deps = subprocess.check_output(["otool", "-L", out], text=True).splitlines()[1:]
     assert deps and all(line.strip().startswith(("/usr/lib/", "/System/Library/")) for line in deps), deps
+    assert any("/Metal.framework/" in line for line in deps), "Intel wheel did not link Metal"
     build = {
         "architecture": arch,
         "clang": subprocess.check_output(["xcrun", "clang", "--version"], text=True),

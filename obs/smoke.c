@@ -1,5 +1,9 @@
 #include <obs.h>
 #include "capture.h"
+#if defined(_WIN32) || defined(__APPLE__)
+#include "whisper-catalog.h"
+#include "check-filter-parity.h"
+#endif
 #include <util/platform.h>
 #include <util/bmem.h>
 
@@ -40,6 +44,10 @@ int main(int argc, char **argv) {
         bfree(discovered);
         if (!correct) return 16;
         puts("OBS discovered native-runtime through the extracted module resources");
+        if (getenv("OBS_LAN_CHECK_FILTER_PARITY") && !lan_check_filter_parity(module)) {
+            obs_shutdown();
+            return 17;
+        }
     }
     take_fn take = (take_fn)os_dlsym(obs_get_module_lib(module), "lan_capture_take");
     if (!take) return 4;
@@ -62,6 +70,10 @@ int main(int argc, char **argv) {
         obs_property_get_type(obs_properties_get(properties, "keywords")) == OBS_PROPERTY_TEXT &&
         obs_property_get_type(obs_properties_get(properties, "radio_status")) == OBS_PROPERTY_BUTTON &&
         obs_property_list_item_count(obs_properties_get(properties, "fixed_lan_access")) == 3 &&
+        obs_properties_get(properties, "copy_original_caption_mdns") &&
+        obs_properties_get(properties, "copy_translated_caption_mdns") &&
+        obs_property_get_type(obs_properties_get(properties, "copy_original_caption_mdns")) == OBS_PROPERTY_BUTTON &&
+        obs_property_get_type(obs_properties_get(properties, "copy_translated_caption_mdns")) == OBS_PROPERTY_BUTTON &&
         obs_property_get_type(obs_properties_get(properties, "copy_original_caption")) == OBS_PROPERTY_BUTTON &&
         obs_property_get_type(obs_properties_get(properties, "copy_translated_caption")) == OBS_PROPERTY_BUTTON &&
         !strcmp(obs_data_get_string(settings, "fixed_lan_access"), "radio-overlays") &&
@@ -69,6 +81,14 @@ int main(int argc, char **argv) {
         !strcmp(obs_data_get_string(settings, "source_language"), "es") &&
         !strcmp(obs_data_get_string(settings, "target_language"), "en") &&
         !strcmp(obs_data_get_string(settings, "whisper_model"), default_model);
+    if (props_ok && (argc == 4 || obs_properties_get(properties, "whisper_model_compatibility"))) {
+        obs_property_t *model = obs_properties_get(properties, "whisper_model");
+        props_ok = obs_property_list_item_count(model) == LAN_WHISPER_MODEL_COUNT;
+        for (size_t i = 0; props_ok && i < LAN_WHISPER_MODEL_COUNT; ++i) {
+            const char *value = obs_property_list_item_string(model, i);
+            props_ok = value && !strcmp(value, lan_whisper_models[i].id);
+        }
+    }
     if (properties) obs_properties_destroy(properties);
     obs_data_release(settings);
     printf("properties_and_defaults=%d\n", props_ok);

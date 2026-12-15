@@ -86,6 +86,26 @@ fn verify_audio_marker(line: &str) -> bool {
         (line.contains("\"codec\": \"pcm-wav\"") && line.contains("\"audio\":"))
 }
 
+fn known_whisper_model(name: &str) -> bool {
+    include_str!("../../obs/whisper-catalog.h").lines().any(|row| {
+        row.trim_start()
+            .strip_prefix("{\"")
+            .and_then(|entry| entry.split_once('"'))
+            .is_some_and(|(id, _)| id == name)
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn browser_model_status_accepts_expanded_catalog() {
+    let status = Arc::new(Mutex::new(String::new()));
+    for model in ["tiny.en", "large-v1", "large-v2", "large-v3-turbo", "medium-q5_0"] {
+        let event = format!("MODEL loading {model}\nREADY\n");
+        assert_eq!(read_worker_line(&mut event.as_bytes(), &status).unwrap().trim(), "READY");
+        assert_eq!(*status.lock().unwrap(), format!("{{\"state\":\"loading\",\"model\":\"{model}\"}}"));
+    }
+    assert!(!known_whisper_model("large-v3-turbo-fake"));
+}
 fn read_worker_line(from:&mut impl BufRead,status:&ModelStatus)->io::Result<String>{
     loop {
         let mut line=String::new();
@@ -94,7 +114,7 @@ fn read_worker_line(from:&mut impl BufRead,status:&ModelStatus)->io::Result<Stri
         let Some(event)=line.trim().strip_prefix("MODEL ") else{return Ok(line)};
         let Some((state,name))=event.split_once(' ') else{continue};
         if matches!(state,"loading"|"ready"|"error") &&
-            matches!(name,"tiny"|"base"|"small"|"medium"|"large-v3"|"small-q5_1"|"medium-q5_0"|"large-v3-q5_0"){
+            known_whisper_model(name){
             *status.lock().unwrap()=format!("{{\"state\":\"{state}\",\"model\":\"{name}\"}}");
             eprintln!("pilot: Whisper model {state}: {name}");
         }

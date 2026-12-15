@@ -1,0 +1,80 @@
+{
+  "speech": {
+    "scope": "all",
+    "resources": {
+      "scripts/worker_macos.py": "pilot/worker_macos.py",
+      "scripts/worker.py": "pilot/worker.py",
+      "scripts/settings_contract.py": "pilot/settings_contract.py",
+      "scripts/speech_gate.py": "pilot/speech_gate.py",
+      "scripts/mac_assets.py": "pilot/mac_assets.py",
+      "scripts/mac_translation.py": "pilot/mac_translation.py",
+      "scripts/mac_argos.py": "pilot/mac_argos.py",
+      "scripts/argos_assets.py": "pilot/argos_assets.py",
+      "scripts/mac_model_state.py": "pilot/mac_model_state.py",
+      "scripts/supervise_macos.py": "pilot/supervise_macos.py",
+      "scripts/native_voice.py": "pilot/native_voice.py",
+      "scripts/native_argos.py": "pilot/native_argos.py",
+      "scripts/argos_overlay.py": "pilot/argos_overlay.py",
+      "scripts/wav_packet.py": "pilot/wav_packet.py"
+    }
+  },
+  "transcripts": {
+    "scope": "all",
+    "resources": {
+      "scripts/transcript_recording.py": "pilot/transcript_recording.py"
+    }
+  },
+  "accelerator_status": {
+    "scope": "all",
+    "resources": {}
+  },
+  "silero": {
+    "scope": "all",
+    "resources": {
+      "scripts/silero_gate.py": "pilot/silero_gate.py",
+      "filters/silero-vad.onnx": "pilot/silero/silero-vad.onnx",
+      "filters/SILERO-MIT.txt": "pilot/silero/SILERO-MIT.txt"
+    }
+  },
+  "smart_turn": {
+    "scope": "all",
+    "resources": {
+      "smart-turn/score_pipe.py": "pilot/smart-turn/score_pipe.py",
+      "smart-turn/whisper_features_upstream.py": "pilot/smart-turn/whisper_features_upstream.py",
+      "smart-turn/LICENSE": "pilot/smart-turn/LICENSE",
+      "smart-turn/LICENSE.pipecat-features": "pilot/smart-turn/LICENSE.pipecat-features",
+      "smart-turn/LICENSE.apache-2.0": "pilot/smart-turn/LICENSE.apache-2.0",
+      "smart-turn/smart-turn-v3.2-cpu.onnx": "pilot/smart-turn/smart-turn-v3.2-cpu.onnx"
+    }
+  },
+  "windows_companion": {
+    "scope": "windows",
+    "resources": {
+      "scripts/supervise_windows.py": "pilot/supervise_windows.py"
+    },
+    "reason": "Windows process ownership uses Job Objects."
+  },
+  "windows_cuda_adapter": {
+    "scope": "windows-x64",
+    "resources": {
+      "scripts/whisper_windows.py": "pilot/whisper_windows.py"
+    },
+    "reason": "The verified optional CUDA extension uses the Windows x64 CPython ABI and NVIDIA driver. This ships the adapter source, not the private extension or host CUDA libraries."
+  },
+  "mac_notices": {
+    "scope": "macos",
+    "resources": {
+      "scripts/MACOS-NOTICES.md": "pilot/MACOS-NOTICES.md"
+    },
+    "reason": "Notices for the macOS runtime redistribution."
+  },
+  "mac_metal_probe": {
+    "scope": "macos",
+    "reason": "Only macOS uses the Metal framework; a voiced decode checks runtime GPU support.",
+    "resources": {
+      "scripts/metal_qualification.py": "pilot/metal_qualification.py",
+      "scripts/metal-probe-es.wav": "pilot/fixtures/synthetic-es.wav",
+      "scripts/metal-probe-en.wav": "pilot/fixtures/synthetic-metal-en.wav"
+    }
+  }
+}

@@ -69,6 +69,7 @@ jobs:
     env:
       RUSTUP_TOOLCHAIN: '1.100.1'
       OBS_LAN_CI_NATIVE_SMOKE: '1'
+      OBS_LAN_CHECK_FILTER_PARITY: '1'
       OBS_LAN_NATIVE_RELEASE_TAG: ${{ needs.metadata.outputs.tag }}
       OBS_LAN_NATIVE_ASSET_VERSION: ${{ needs.metadata.outputs.asset_version }}
     steps:
@@ -78,6 +79,10 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
+      - name: Test feature scopes and package resource integrity
+        run: python -B -m unittest discover -s pilot -p test_feature_resources.py
+      - name: Test Metal admission and rejection of corrupt inference
+        run: python -B -m unittest discover -s pilot -p test_metal_qualification.py
       - name: Test local transcript sessions and separate UTF-8 files
         run: python -B pilot/test_transcript_recording.py
       - name: Select pinned Rust with corresponding source
@@ -85,6 +90,12 @@ jobs:
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rust-src
       - name: Exercise shared radio player, stale-stream recovery and pause
         run: node pilot/test-playback-queue.cjs
+      - name: Exercise the production caption page with browser API doubles
+        run: node pilot/test-caption-browser.cjs
+      - name: Test the shared settings contract
+        run: python -B pilot/test_settings_contract.py
+      - name: Test translation routing and Argos with dependency doubles
+        run: python -B pilot/test_mac_translation.py
       - name: Authenticate and extract the matching OBS Windows host
         if: matrix.platform == 'windows-x64'
         shell: pwsh
@@ -112,23 +123,32 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B pilot/test_notice_checkout.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B -m unittest discover -s pilot -p test_mac_translation.py
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B -m unittest discover -s pilot -p test_native_start.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          # The host-side regression imports the model downloader, not the packaged Python.
+          # Exercise shared speech logic with the same wheels as the packaged runtime.
           $record = @(Get-Content -LiteralPath pilot/ci_bootstrap/windows-x64-wav-runtime.lock |
-            Where-Object { $_ -cmatch '^[0-9a-f]{64} certifi-[0-9.]+-py3-none-any\.whl ' })
-          if ($record.Count -ne 1) { throw 'Expected exactly one pinned certifi wheel' }
-          $digest, $name, $url = $record[0] -split ' '
-          if ($url -cnotmatch ('^https://files\.pythonhosted\.org/packages/[0-9a-f/]+/' + [regex]::Escape($name) + '$')) {
-            throw 'Unexpected certifi wheel origin'
+            Where-Object { $_ -cmatch '^[0-9a-f]{64} (certifi-[0-9.]+-py3-none-any|(?:numpy|webrtcvad_wheels)-[0-9.a-z]+-cp312-cp312-win_amd64)\.whl ' })
+          if ($record.Count -ne 3) { throw 'Expected one pinned certifi, numpy and webrtcvad wheel' }
+          $requirements = Join-Path $env:RUNNER_TEMP 'host-regression-wheels.txt'
+          $lines = foreach ($entry in $record) {
+            $digest, $name, $url = $entry -split ' '
+            if ($url -cnotmatch ('^https://files\.pythonhosted\.org/packages/[0-9a-f/]+/' + [regex]::Escape($name) + '$')) {
+              throw 'Unexpected regression wheel origin'
+            }
+            "$($name.Split('-')[0]) @ $url --hash=sha256:$digest"
           }
-          $requirements = Join-Path $env:RUNNER_TEMP 'host-model-state-requirements.txt'
-          "certifi @ $url --hash=sha256:$digest" | Set-Content -LiteralPath $requirements -Encoding ascii
+          $lines | Set-Content -LiteralPath $requirements -Encoding ascii
           python -m pip --isolated --disable-pip-version-check install --no-index --no-deps --require-hashes -r $requirements
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B pilot/test_speech_gate.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B pilot/test_silero_gate.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B pilot/test_windows_product_sse.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File pilot/ci_bootstrap/test-windows-runtime-state.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -m unittest discover -s pilot -p test_mac_model_download.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B pilot/test_model_state_sharing.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

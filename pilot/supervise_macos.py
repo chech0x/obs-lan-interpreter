@@ -39,7 +39,7 @@ def urls(ip, host, port, key):
     return Links(port, f"http://{host}.local:{port}/?key={key}", f"http://{ip}:{port}/?key={key}")
 
 
-def write_caption_links(directory, listener):
+def write_caption_links(directory, listener, local_listener=None):
     """Only the OBS-run private directory gets the authenticated link."""
     origin, separator, query = listener.partition("/?key=")
     if not separator or not re.fullmatch(r"[0-9a-f]{32}", query):
@@ -48,10 +48,20 @@ def write_caption_links(directory, listener):
     ipaddress.IPv4Address(location.hostname)
     if location.scheme != "http" or location.username or location.password or not location.port or location.path:
         raise ValueError("Invalid local listener origin")
+    origins = {"origin": origin, "query": "key=" + query}
+    if local_listener is not None:
+        local_origin, sep, local_key = local_listener.partition("/?key=")
+        local = urllib.parse.urlsplit(local_origin)
+        if (not sep or local_key != query or local.scheme != "http" or
+            local.port != location.port or local.path or local.username or local.password or
+            re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.local:[0-9]+",
+                         local.netloc) is None):
+            raise ValueError("Invalid mDNS listener origin")
+        origins["mdns_origin"] = local_origin
     temporary = directory / "settings.json.captions.new"
     fd = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as target:
-        json.dump({"origin": origin, "query": "key=" + query}, target)
+        json.dump(origins, target)
     temporary.replace(directory / "settings.json.captions")
 
 def keyless_radio(directory):
@@ -175,7 +185,7 @@ def run(directory, host, ip, key, argos, pilot, python, worker, models, voice,
                             pending.replace(directory / name)
                         write_qr(listener.partition("?")[0], directory / "qr-public.png")
                     with contextlib.suppress(OSError, ValueError):
-                        write_caption_links(directory, links.ip)
+                        write_caption_links(directory, links.ip, links.local if unregister is not None else None)
                     session_established = True
                 status(directory, "ready")
                 failed = stable = 0

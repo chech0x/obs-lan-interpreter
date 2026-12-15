@@ -2,12 +2,29 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
-from unittest.mock import patch
 from time import monotonic, sleep
 import unittest
 from uuid import uuid4
 
 from transcript_recording import Recorder, REQUEST, STATUS
+
+
+class SlowOutput:
+    """File-system dependency: delay actual writes without replacing Recorder."""
+    def __init__(self, stream, entered, release):
+        self.stream, self.entered, self.release = stream, entered, release
+
+    def write(self, text):
+        self.entered.set()
+        if not self.release.wait(5):
+            raise OSError("fixture write timed out")
+        return self.stream.write(text)
+
+    def flush(self):
+        return self.stream.flush()
+
+    def close(self):
+        return self.stream.close()
 
 
 class TranscriptRecordingTests(unittest.TestCase):
@@ -66,35 +83,35 @@ class TranscriptRecordingTests(unittest.TestCase):
         })
 
     def test_slow_disk_does_not_block_the_speech_producer(self):
-        self.wait_for(id=self.send("start"), state="recording")
+        self.recorder.close()
         disk_entered = Event()
         release_disk = Event()
         producer_done = Event()
-        write_pair = self.recorder._write_pair
 
-        def slow_write(pair):
-            disk_entered.set()
-            if not release_disk.wait(5):
-                raise OSError("fixture write timed out")
-            write_pair(pair)
+        def open_output(path):
+            stream = path.open("x", encoding="utf-8", newline="\n")
+            return SlowOutput(stream, disk_entered, release_disk) if path.name.endswith("_original.txt") else stream
 
+        self.recorder = Recorder(self.work, open_output=open_output)
+        self.addCleanup(self.recorder.close)
+        self.addCleanup(release_disk.set)
+        self.wait_for(id=self.send("start"), state="recording")
         def submit_more():
             for i in range(20):
                 self.recorder.submit(f"Texto {i}", f"Text {i}")
             producer_done.set()
 
-        with patch.object(self.recorder, "_write_pair", side_effect=slow_write):
-            self.recorder.submit("Primero", "First")
-            producer = Thread(target=submit_more, daemon=True)
-            try:
-                self.assertTrue(disk_entered.wait(2))
-                producer.start()
-                self.assertTrue(producer_done.wait(1), "Producer waited for a blocked writer")
-            finally:
-                release_disk.set()
-                if producer.ident is not None:
-                    producer.join(timeout=2)
-            self.wait_for(id=self.send("stop"), state="idle", detail="saved")
+        self.recorder.submit("Primero", "First")
+        producer = Thread(target=submit_more, daemon=True)
+        try:
+            self.assertTrue(disk_entered.wait(2))
+            producer.start()
+            self.assertTrue(producer_done.wait(1), "Producer waited for a blocked writer")
+        finally:
+            release_disk.set()
+            if producer.ident is not None:
+                producer.join(timeout=2)
+        self.wait_for(id=self.send("stop"), state="idle", detail="saved")
         for path in self.documents.iterdir():
             self.assertEqual(len(path.read_text(encoding="utf-8").splitlines()), 21)
 

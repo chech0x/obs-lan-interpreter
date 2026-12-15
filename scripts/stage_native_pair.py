@@ -8,6 +8,7 @@ import tarfile
 
 from native_candidate import PROOFS, TARGETS, names, regular
 from release import ReleaseError, release_version, sha256
+from record_runtime_evidence import verify_runtime_evidence
 
 
 def stage(package, source, out, platform, tag, commit, run_id):
@@ -37,6 +38,7 @@ def stage(package, source, out, platform, tag, commit, run_id):
         raise ReleaseError("Wrong source receipt, license, commit or distribution scope")
     if platform.startswith("macos-") and record.get("arch") != platform.removeprefix("macos-"):
         raise ReleaseError("Wrong native source architecture")
+    verify_runtime_evidence(package, platform, digests[package_name])
     out.mkdir(exist_ok=False)
     for tested, public in ((package, package_name), (source, source_name)):
         dest = out / public

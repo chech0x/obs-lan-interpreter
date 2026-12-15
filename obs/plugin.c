@@ -27,6 +27,9 @@ extern char **environ;
 #include <util/platform.h>
 #include <time.h>
 #include "capture.h"
+#if defined(__APPLE__) || defined(OBS_LAN_BUNDLED_COMPANION)
+#include "whisper-catalog.h"
+#endif
 #include <stdatomic.h>
 #include <string.h>
 #include <stdio.h>
@@ -291,7 +294,7 @@ static void capture_defaults(obs_data_t *settings) {
     obs_data_set_default_string(settings, "fixed_lan_access", "radio-overlays");
 #if defined(__APPLE__) || defined(OBS_LAN_BUNDLED_COMPANION)
     obs_data_set_default_string(settings, "translation_engine", "whisper");
-#if defined(__APPLE__) && defined(OBS_LAN_BUNDLED_COMPANION)
+#if defined(OBS_LAN_BUNDLED_COMPANION)
     obs_data_set_default_bool(settings, "experimental_silero", false);
     obs_data_set_default_bool(settings, "experimental_smart_turn", false);
 #endif
@@ -315,7 +318,7 @@ static void capture_update(void *opaque, obs_data_t *settings) {
 #if defined(__APPLE__) || defined(OBS_LAN_BUNDLED_COMPANION)
     obs_data_set_int(data, "model_retry", obs_data_get_int(settings, "model_retry"));
 #endif
-#if defined(__APPLE__) && defined(OBS_LAN_BUNDLED_COMPANION)
+#if defined(OBS_LAN_BUNDLED_COMPANION)
     obs_data_set_bool(data, "experimental_silero", obs_data_get_bool(settings, "experimental_silero"));
     obs_data_set_bool(data, "experimental_smart_turn", obs_data_get_bool(settings, "experimental_smart_turn"));
 #endif
@@ -403,7 +406,8 @@ static bool retry_model(obs_properties_t *props, obs_property_t *button, void *o
 }
 #endif
 #if defined(_WIN32) || defined(__APPLE__)
-static bool caption_url(const char *mode,const char *suffix,char *out,size_t capacity){
+#include "caption-links.h"
+static bool caption_url(const char *mode,const char *suffix,bool mdns,char *out,size_t capacity){
     const char *settings=pilot_setting_path("OBS_LAN_PILOT_SETTINGS");
     if(!settings||!*settings)return false;
     char path[8192];
@@ -411,15 +415,11 @@ static bool caption_url(const char *mode,const char *suffix,char *out,size_t cap
     if(n<0||n>=(int)sizeof path)return false;
     obs_data_t *data=obs_data_create_from_json_file(path);
     if(!data)return false;
-    const char *origin=obs_data_get_string(data,"origin");
+    const char *origin=obs_data_get_string(data,mdns?"mdns_origin":"origin");
     const char *query=obs_data_get_string(data,"query");
-    const char *host=!strncmp(origin,"http://",7)?origin+7:NULL;
-    bool valid=host&&*host&&strspn(host,"0123456789.:")==strlen(host)&&strchr(host,':')&&
-        !strncmp(query,"key=",4)&&strlen(query)==36&&strspn(query+4,"0123456789abcdef")==32;
-    bool fixed=!strcmp(mode,"radio-overlays")||(!strcmp(mode,"overlays")&&strcmp(suffix,"/"));
-    n=valid?snprintf(out,capacity,"%s%s%s%s",origin,suffix,fixed?"":"?",fixed?"":query):-1;
+    bool ok=caption_link_format(mode,suffix,mdns,origin,query,out,capacity);
     obs_data_release(data);
-    return n>=0&&(size_t)n<capacity;
+    return ok;
 }
 
 static bool put_caption_clipboard(const char *value){
@@ -466,29 +466,35 @@ static bool copy_caption_link(obs_properties_t *props,obs_property_t *button,voi
     struct capture_state *q=opaque;
     if(!q)return false;
     const char *name=obs_property_name(button);
-    const char *suffix=!strcmp(name,"copy_original_caption")?"/captions/original":
-        !strcmp(name,"copy_translated_caption")?"/captions/translated":"/";
-    obs_data_t *settings=obs_source_get_settings(q->source);
-    char url[512];
-    const bool ok=caption_url(obs_data_get_string(settings,"fixed_lan_access"),suffix,url,sizeof url)&&put_caption_clipboard(url);
-    obs_data_release(settings);
-    if(ok)obs_property_set_description(button,"Copiado");
-    return ok;
+    for(size_t i=0;i<sizeof caption_links/sizeof *caption_links;++i){
+        const struct caption_link_row *row=&caption_links[i];
+        if(strcmp(name,row->button))continue;
+        obs_data_t *settings=obs_source_get_settings(q->source);
+        char url[512];
+        const bool ok=caption_url(obs_data_get_string(settings,"fixed_lan_access"),row->suffix,
+                                  row->mdns,url,sizeof url)&&put_caption_clipboard(url);
+        obs_data_release(settings);
+        if(ok)obs_property_set_description(button,"Copiado");
+        return ok;
+    }
+    return false;
 }
 
 static bool caption_link_rows(obs_properties_t *p,obs_property_t *unused,obs_data_t *settings){
     (void)unused;
     const char *mode=obs_data_get_string(settings,"fixed_lan_access");
-    const char *ids[]={"original_caption_url","translated_caption_url","fixed_listener_url"};
-    const char *suffixes[]={"/captions/original","/captions/translated","/"};
-    const char *names[]={"Original","Traducido","Radio"};
-    for(size_t i=0;i<3;++i){
-        obs_property_t *prop=obs_properties_get(p,ids[i]);
-        if(!prop)continue;
+    for(size_t i=0;i<sizeof caption_links/sizeof *caption_links;++i){
+        const struct caption_link_row *row=&caption_links[i];
+        obs_property_t *prop=obs_properties_get(p,row->id);
+        obs_property_t *button=obs_properties_get(p,row->button);
+        if(!prop||!button)continue;
         char url[512], display[600];
-        if(caption_url(mode,suffixes[i],url,sizeof url))snprintf(display,sizeof display,"%s: %s",names[i],url);
-        else snprintf(display,sizeof display,"%s: inicia la radio y vuelve a abrir el filtro",names[i]);
+        const bool available=caption_url(mode,row->suffix,row->mdns,url,sizeof url);
+        if(available)snprintf(display,sizeof display,"%s: %s",row->label,url);
+        else snprintf(display,sizeof display,"%s: %s",row->label,row->mdns?
+            "nombre local no disponible; puedes usar la IP":"inicia la radio y vuelve a abrir el filtro");
         obs_property_set_description(prop,display);
+        obs_property_set_enabled(button,available);
     }
     return true;
 }
@@ -506,12 +512,12 @@ static obs_properties_t *capture_properties(void *opaque) {
     obs_property_t *warn=obs_properties_add_text(p,"caption_access_warning",
         "Sin clave, cualquiera en la misma red puede acceder a los contenidos habilitados. Usa una red de confianza.",OBS_TEXT_INFO);
     obs_property_text_set_info_type(warn,OBS_TEXT_INFO_WARNING);
-    obs_properties_add_text(p,"original_caption_url","Original: esperando radio",OBS_TEXT_INFO);
-    obs_properties_add_button(p,"copy_original_caption","Copiar URL del original",copy_caption_link);
-    obs_properties_add_text(p,"translated_caption_url","Traducido: esperando radio",OBS_TEXT_INFO);
-    obs_properties_add_button(p,"copy_translated_caption","Copiar URL del traducido",copy_caption_link);
-    obs_properties_add_text(p,"fixed_listener_url","Radio: esperando radio",OBS_TEXT_INFO);
-    obs_properties_add_button(p,"copy_radio_listener","Copiar URL de la radio",copy_caption_link);
+    for(size_t i=0;i<sizeof caption_links/sizeof *caption_links;++i){
+        const struct caption_link_row *row=&caption_links[i];
+        obs_properties_add_text(p,row->id,row->label,OBS_TEXT_INFO);
+        obs_property_t *button=obs_properties_add_button(p,row->button,row->copy_label,copy_caption_link);
+        obs_property_set_enabled(button,false);
+    }
     struct capture_state *caption_state=opaque;
     if(caption_state){
         obs_data_t *saved=obs_source_get_settings(caption_state->source);
@@ -540,17 +546,16 @@ static obs_properties_t *capture_properties(void *opaque) {
     obs_property_set_long_description(keywords, "Ejemplo: ENFA, familia, Gracias al Se\xC3\xB1or. Son pistas, no sustituciones.");
     obs_property_t *model = obs_properties_add_list(p, "whisper_model", "Modelo de Whisper",
         OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
-#if defined(_WIN32) && !defined(OBS_LAN_BUNDLED_COMPANION)
-    obs_property_list_add_string(model, "Tiny", "tiny");
-#endif
-    obs_property_list_add_string(model, "Base", "base");
 #if defined(__APPLE__) || defined(OBS_LAN_BUNDLED_COMPANION)
-    obs_property_list_add_string(model, "Small Q5 (190 MB)", "small-q5_1");
-    obs_property_list_add_string(model, "Small (488 MB)", "small");
-    obs_property_list_add_string(model, "Medium Q5 (539 MB; experimental)", "medium-q5_0");
-    obs_property_list_add_string(model, "Large v3 Q5 (1.08 GB; alto uso de memoria)", "large-v3-q5_0");
-    obs_property_set_long_description(model, "Las nuevas selecciones se descargan en segundo plano si faltan.");
+    for (size_t i = 0; i < LAN_WHISPER_MODEL_COUNT; ++i)
+        obs_property_list_add_string(model, lan_whisper_models[i].choice, lan_whisper_models[i].id);
+    obs_property_set_long_description(model, "Descarga en segundo plano solo si falta el modelo. Originales, solo ingles y cuantizados.");
+    obs_properties_add_text(p, "whisper_model_compatibility",
+        "Turbo: usa Argos preparado con origen Espanol o usa origen Ingles. Los modelos .en requieren origen Ingles.",
+        OBS_TEXT_INFO);
 #elif defined(_WIN32)
+    obs_property_list_add_string(model, "Tiny", "tiny");
+    obs_property_list_add_string(model, "Base", "base");
     obs_property_list_add_string(model, "Small (recomendado)", "small");
     obs_property_list_add_string(model, "Medium", "medium");
     obs_property_list_add_string(model, "Large v3", "large-v3");
@@ -576,7 +581,6 @@ static obs_properties_t *capture_properties(void *opaque) {
 #if defined(OBS_LAN_BUNDLED_COMPANION)
     if (uses_native_pilot()) {
         obs_properties_add_text(p, "native_radio_info", lan_native_status(), OBS_TEXT_INFO);
-#if defined(__APPLE__)
         char *silero = obs_module_file("native-runtime/filters/silero-vad.onnx");
         if (silero && os_file_exists(silero)) {
             obs_property_t *filter = obs_properties_add_bool(p, "experimental_silero", "Silero (experimental)");
@@ -589,7 +593,6 @@ static obs_properties_t *capture_properties(void *opaque) {
             obs_property_set_long_description(turn,"Prueba cortes tempranos. Si no hay un resultado a tiempo, mantiene el respaldo de 600 ms. No cambia el audio original.");
         }
         bfree(smart);
-#endif
 #ifdef OBS_LAN_THIN_COMPANION
         obs_property_t *runtime_retry = obs_properties_add_button(
             p, "retry_runtime", "Reintentar preparar el motor local", native_runtime_retry_button);

@@ -114,7 +114,16 @@ def receive_packet(opener, endpoint, controls, index, engine, *, recovery_check=
                   flush=True)
 
 
-def run(feeder, module, data, work, state_root, ip, pcm, *, offline):
+def confirm_backend(model, expected):
+    if model.get("state") != "ready" or model.get("active") != "base":
+        return False
+    actual = model.get("backend") or "unconfirmed"
+    if actual != expected:
+        raise RuntimeError(f"Whisper expected {expected}, reported {actual}")
+    return True
+
+
+def run(feeder, module, data, work, state_root, ip, pcm, *, offline, expected_backend):
     require_idle(ip)
     phase_name = "offline-warm" if offline else "cold"
     controls = work / phase_name
@@ -167,8 +176,9 @@ def run(feeder, module, data, work, state_root, ip, pcm, *, offline):
             with patch.object(socket, "getaddrinfo", numeric_only):
                 with opener.open(origin+"/model?"+query,timeout=1) as r:
                     model=json.load(r)
-            return (url,origin,query) if model.get("state")=="ready" and model.get("active")=="base" else None
+            return (url,origin,query) if confirm_backend(model, expected_backend) else None
         url,base,query = wait("bootstrapped radio/model",ready,process,550 if not offline else 120)
+        print(f"{phase_name}: actual Whisper backend verified: {expected_backend}", flush=True)
         assert state(session/"runtime.json")=="ready"
         with opener.open(base+"/?"+query,timeout=2) as page:
             assert b"addEventListener('heartbeat',signal)" in page.read()
@@ -292,6 +302,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     for name in ("zip","feeder","work"):
         parser.add_argument(name,type=Path)
+    parser.add_argument("--expect-whisper-backend", choices=("cpu", "cuda"), default="cpu")
     a=parser.parse_args()
     if os.name!="nt":
         raise SystemExit("Requires Windows x64")
@@ -322,10 +333,10 @@ def main():
     with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as route:
         route.connect(("192.0.2.1",9))
         ip=route.getsockname()[0]
-    run(a.feeder,module,data,a.work,state_root,ip,pcm,offline=False)
+    run(a.feeder,module,data,a.work,state_root,ip,pcm,offline=False,expected_backend=a.expect_whisper_backend)
     cold=fingerprint(state_root)
     assert len(cold)>=4 and any(n.startswith("argos-overlay") for n in cold), sorted(cold)
-    run(a.feeder,module,data,a.work,state_root,ip,pcm,offline=True)
+    run(a.feeder,module,data,a.work,state_root,ip,pcm,offline=True,expected_backend=a.expect_whisper_backend)
     assert fingerprint(state_root)==cold, "Offline-warm rebuilt the verified cache"
     print("Exact Windows package cold and offline-proxy warm passed.",flush=True)
 

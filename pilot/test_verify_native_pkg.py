@@ -17,6 +17,8 @@ class PackageLayout(unittest.TestCase):
         self.plugin = self.payload / PLUGIN
         self.runtime = self.plugin / "Contents/Resources/native-runtime"
         self.runtime.mkdir(parents=True)
+        from feature_resources import stage
+        stage("macos-arm64", self.runtime)
         (self.expanded / "Distribution").write_text(
             f'<installer-gui-script><options hostArchitectures="arm64"/>'
             '<domains enable_currentUserHome="true" enable_localSystem="false" enable_anywhere="false"/>'

@@ -26,9 +26,14 @@ def read_request(directory):
     return {}
 
 
+def open_text_output(path):
+    return path.open("x", encoding="utf-8", newline="\n")
+
+
 class Recorder:
-    def __init__(self, directory, capacity=256):
+    def __init__(self, directory, capacity=256, *, open_output=open_text_output):
         self.directory = directory
+        self.open_output = open_output
         self.queue = Queue(maxsize=capacity)
         self.lock = Lock()
         self.closed = Event()
@@ -88,11 +93,11 @@ class Recorder:
             stem = prefix if not index else f"{prefix}_{index + 1}"
             source, target = (directory / f"{stem}_{role}.txt" for role in ("original", "traducido"))
             try:
-                a = source.open("x", encoding="utf-8", newline="\n")
+                a = self.open_output(source)
             except FileExistsError:
                 continue
             try:
-                b = target.open("x", encoding="utf-8", newline="\n")
+                b = self.open_output(target)
             except OSError as error:
                 a.close()
                 source.unlink(missing_ok=True)

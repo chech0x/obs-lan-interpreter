@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from supervise_macos import run, configuration, urls
+from supervise_macos import run, configuration, urls, write_caption_links
 
 
 class NativeCompanionTests(unittest.TestCase):
@@ -22,6 +22,25 @@ class NativeCompanionTests(unittest.TestCase):
         self.assertEqual(links.local, "http://fixture.local:8765/?key=" + "a" * 32)
         self.assertEqual(links.ip, "http://192.168.1.5:8765/?key=" + "a" * 32)
         self.assertNotIn("aaaa", repr(links))
+
+    def test_caption_links_store_mdns_and_ip_without_changing_the_key(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            links = urls("192.168.1.5", "fixture", 8877, "a" * 32)
+            target = root / "settings.json.captions"
+            write_caption_links(root, links.ip, links.local)
+            self.assertEqual(json.loads(target.read_text()), {
+                "origin": "http://192.168.1.5:8877",
+                "mdns_origin": "http://fixture.local:8877",
+                "query": "key=" + "a" * 32,
+            })
+            for malformed in (links.local.replace(":8877", ":8878"),
+                              links.local.replace(".local", ".example.com"),
+                              links.local.replace("a" * 32, "b" * 32)):
+                with self.assertRaises(ValueError):
+                    write_caption_links(root, links.ip, malformed)
+            write_caption_links(root, links.ip)
+            self.assertNotIn("mdns_origin", json.loads(target.read_text()))
 
     def test_keys_not_advertised_and_child_paths_stay_in_private_run(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -92,9 +111,9 @@ class CPUBackendTests(unittest.TestCase):
     def test_metal_selection_on_physical_and_virtual_apple_silicon(self):
         from settings_contract import metal_allowed
         with patch("settings_contract.subprocess.check_output") as hardware:
-            hardware.return_value = "Mac14,3\n"
+            hardware.return_value = "0\n"
             self.assertTrue(metal_allowed("darwin", "arm64", {}))
-            hardware.return_value = "VirtualMac2,1\n"
+            hardware.return_value = "1\n"
             self.assertFalse(metal_allowed("darwin", "arm64", {}))
             hardware.reset_mock()
             self.assertFalse(metal_allowed("darwin", "arm64", {"OBS_LAN_MAC_WHISPER_BACKEND": "cpu"}))

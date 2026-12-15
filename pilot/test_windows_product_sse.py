@@ -86,7 +86,7 @@ class HostedReset(unittest.TestCase):
             self.assertTrue(all(b"?key=fixture" in req for req in seen))
             return calls
 
-    def test_proven_recovery_reconnects_and_accepts_actual_argos_wav(self):
+    def test_proven_recovery_reconnects_and_accepts_argos_packet_fixture(self):
         self.assertEqual(self.exercise(2,True,1,True),[1,1])
 
     def test_unproven_and_first_phase_reset_stay_failures(self):

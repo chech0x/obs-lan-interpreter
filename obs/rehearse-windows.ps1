@@ -1,7 +1,9 @@
 param(
     [Parameter(Mandatory=$true)][string]$ObsRoot,
     [Parameter(Mandatory=$true)][string]$Work,
-    [switch]$FullProduct
+    [switch]$FullProduct,
+    [string]$CudaExtensionDir,
+    [string]$CudaSourceDist
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -16,7 +18,18 @@ $module = Join-Path $bin 'obs-lan-interpreter.dll'
 $owner = Join-Path $bin 'windows-owner.exe'
 $receipt = Join-Path $bin 'thin-build.json'
 $pilot = Join-Path $repo 'target/release/pilot.exe'
-& python -B (Join-Path $repo 'pilot/windows_thin_package.py') $packages --module $module --pilot $pilot --owner $owner --normal-build-receipt $receipt
+$cudaPackage = @()
+$expectedBackend = 'cpu'
+if ($CudaExtensionDir) {
+    if (!$FullProduct) { throw 'CUDA packages require the full product rehearsal' }
+    if (!$CudaSourceDist) { throw 'CUDA packages require the corresponding pinned upstream source' }
+    $cudaPackage = @('--cuda-extension-dir', (Resolve-Path -LiteralPath $CudaExtensionDir).ProviderPath,
+                     '--cuda-source-dist', (Resolve-Path -LiteralPath $CudaSourceDist).ProviderPath)
+    $expectedBackend = 'cuda'
+} elseif ($CudaSourceDist) {
+    throw 'Provide a CUDA extension with its upstream source, or neither'
+}
+& python -B (Join-Path $repo 'pilot/windows_thin_package.py') $packages --module $module --pilot $pilot --owner $owner --normal-build-receipt $receipt @cudaPackage
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $zip = Join-Path $packages 'obs-lan-interpreter-windows-x64-private.zip'
 $unpacked = Join-Path $Work 'expanded'
@@ -25,7 +38,8 @@ $scratchModule = Join-Path $unpacked 'plugins/obs-lan-interpreter/obs-lan-interp
 $scratchData = Join-Path $unpacked 'plugins/obs-lan-interpreter/data'
 & (Join-Path $bin 'smoke-load-windows.exe') $scratchModule $scratchData
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-& python -B (Join-Path $repo 'pilot/test_captions_transport.py') $pilot
+$extractedPilot = Join-Path $scratchData 'native-runtime/pilot.exe'
+& python -B (Join-Path $repo 'pilot/test_captions_transport.py') $extractedPilot
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Write-Output 'Windows production-mode ZIP, matching sources, extracted libOBS load and transport passed; this is not full GUI/runtime acceptance.'
 if ($FullProduct) {
@@ -66,6 +80,8 @@ if ($FullProduct) {
     # directory under the actual OS LocalAppData root (not the repository).
     $local = [Environment]::GetFolderPath('LocalApplicationData')
     $isolated = Join-Path $local ('oi' + [Guid]::NewGuid().ToString('N').Substring(0,4))
-    & python -B (Join-Path $repo 'pilot/check_windows_product_zip.py') $zip (Join-Path $bin 'feed-native.exe') $isolated
+    $testPython = (Get-Command python).Source
+    & $testPython -B (Join-Path $repo 'scripts/record_runtime_evidence.py') $zip windows-x64 `
+        $testPython -B (Join-Path $repo 'pilot/check_windows_product_zip.py') $zip (Join-Path $bin 'feed-native.exe') $isolated --expect-whisper-backend $expectedBackend
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
