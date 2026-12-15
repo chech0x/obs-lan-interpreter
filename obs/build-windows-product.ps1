@@ -15,7 +15,7 @@ try {
     $env:OBS_LAN_CI_NATIVE_SMOKE = '1'
     $env:OBS_LAN_CHECK_FILTER_PARITY = '1'
     $env:RUSTUP_TOOLCHAIN = '1.100.1'
-    $py = (Get-Command python -CommandType Application).Source
+    $py = (Get-Command python -CommandType Application | Select-Object -First 1).Source
     & $py -B -c 'import sys; assert sys.version_info[:2] == (3, 12)'
     if ($LASTEXITCODE -ne 0) { throw 'Python 3.12 x64 required' }
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
