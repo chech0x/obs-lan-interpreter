@@ -38,6 +38,27 @@ class CudaArtifactTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             whisper_windows.verified_extension(self.root)
 
+    def test_accepts_verified_multigeneration_extension_size(self):
+        path = self.root / whisper_windows.EXTENSION
+        with path.open("r+b") as stream:
+            stream.truncate(640 * 1024 * 1024)
+        with path.open("rb") as stream:
+            self.digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        (self.root / whisper_windows.RECEIPT).write_text(
+            f"{self.digest}  {whisper_windows.EXTENSION}", encoding="ascii")
+        self.manifest.update(extension_sha256=self.digest, sass=["75", "80", "86", "89", "90"])
+        self.write_manifest()
+        artifact = whisper_windows.verified_extension(self.root)
+        self.assertEqual(artifact.sass, (75, 80, 86, 89, 90))
+
+    def test_rejects_extension_over_bounded_inventory_size(self):
+        path = self.root / whisper_windows.EXTENSION
+        with path.open("r+b") as stream:
+            stream.truncate(768 * 1024 * 1024)
+        self.write_manifest()
+        with self.assertRaisesRegex(ValueError, "Invalid CUDA extension inventory"):
+            whisper_windows.verified_extension(self.root)
+
     def test_dispatch_chooses_native_even_if_ptx_device_is_listed_first(self):
         self.write_manifest()
         artifact = whisper_windows.verified_extension(self.root)

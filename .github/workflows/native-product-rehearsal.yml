@@ -81,6 +81,8 @@ jobs:
           python-version: '3.12'
       - name: Test feature scopes and package resource integrity
         run: python -B -m unittest discover -s pilot -p test_feature_resources.py
+      - name: Test CUDA inventory and capability dispatch
+        run: python -B -m unittest discover -s pilot -p test_whisper_windows.py
       - name: Test Metal admission and rejection of corrupt inference
         run: python -B -m unittest discover -s pilot -p test_metal_qualification.py
       - name: Test local transcript sessions and separate UTF-8 files

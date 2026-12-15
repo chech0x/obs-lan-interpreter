@@ -16,7 +16,8 @@ from thin_handoff import (ROOT, LICENSE, NOTICE, RUST, tracked_is_safe, write_me
                           sha256, command, add_cargo_sources)
 
 from feature_resources import resource_map, verify_payload
-from whisper_windows import EXTENSION, MANIFEST, RECEIPT, validate_inventory, verified_extension
+from whisper_windows import (EXTENSION, MANIFEST, RECEIPT, MAX_CUDA_EXTENSION_BYTES,
+                             validate_inventory, verified_extension)
 
 PREFIX = "plugins/obs-lan-interpreter/"
 DATA = PREFIX + "data/"
@@ -65,7 +66,7 @@ def verify_cuda_payload(read):
     binary = read(CUDA_DIRECTORY + EXTENSION)
     receipt = read(CUDA_DIRECTORY + RECEIPT)
     manifest = read(CUDA_DIRECTORY + MANIFEST)
-    for value, limit in ((binary, 160 * 1024 * 1024), (receipt, 256), (manifest, 4096)):
+    for value, limit in ((binary, MAX_CUDA_EXTENSION_BYTES), (receipt, 256), (manifest, 4096)):
         if not 0 < len(value) < limit:
             raise ValueError("Invalid CUDA payload size")
     windows_pe(binary, dll=True)
@@ -103,8 +104,12 @@ def verify_zip(path):
         if has_cuda:
             payload |= CUDA_FILES | CUDA_NOTICES.keys()
         expected = payload | {BUILD_FILE}
-        if len(names) != len(expected) or set(names) != expected or archive.testzip() is not None:
+        if len(names) != len(expected) or set(names) != expected:
             raise ValueError("Thin ZIP payload mismatch; extra or missing files")
+        if has_cuda and not 0 < archive.getinfo(CUDA_DIRECTORY + EXTENSION).file_size < MAX_CUDA_EXTENSION_BYTES:
+            raise ValueError("Invalid CUDA payload size")
+        if archive.testzip() is not None:
+            raise ValueError("Thin ZIP payload CRC mismatch")
         verify_payload("windows-x64", lambda name: archive.read(DATA+"native-runtime/"+name))
         for key, dll in BINARIES.items():
             windows_pe(archive.read(key), dll=dll)

@@ -17,6 +17,8 @@ _DLL_HANDLE = None
 
 MANIFEST = "cuda-capabilities.json"
 RECEIPT = "extension.sha256"
+# Five CUDA architectures plus forward-compatible PTX take about 640 MiB unpacked.
+MAX_CUDA_EXTENSION_BYTES = 768 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -68,7 +70,7 @@ def verified_extension(root):
         st = item.lstat()
         if getattr(st, "st_file_attributes", 0) & 0x400 or item.is_symlink():
             raise ValueError("GPU resources must not be reparse points")
-    for item, limit in ((path, 160 * 1024 * 1024), (receipt, 256), (manifest, 4096)):
+    for item, limit in ((path, MAX_CUDA_EXTENSION_BYTES), (receipt, 256), (manifest, 4096)):
         if not item.is_file() or not 0 < item.stat().st_size < limit:
             raise ValueError("Invalid CUDA extension inventory")
     with path.open("rb") as data:
