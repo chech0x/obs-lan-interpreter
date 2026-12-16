@@ -42,6 +42,8 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $extractedPilot = Join-Path $scratchData 'native-runtime/pilot.exe'
 & python -B (Join-Path $repo 'pilot/test_captions_transport.py') $extractedPilot
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+& python -B (Join-Path $repo 'pilot/test_sse_backpressure.py') $extractedPilot
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Write-Output 'Windows production-mode ZIP, matching sources, extracted libOBS load and transport passed; this is not full GUI/runtime acceptance.'
 if ($FullProduct) {
     $platforms = Join-Path $repo '.obs-lab/qt-sdk-6.11.1/plugins/platforms'

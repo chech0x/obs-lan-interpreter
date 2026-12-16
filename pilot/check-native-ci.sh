@@ -46,6 +46,7 @@ cargo fetch --locked
 cargo test --locked --offline
 cargo build --locked --offline --release --bin pilot
 install -m 755 "${CARGO_TARGET_DIR:-target}/release/pilot" "$scratch/runtime/pilot"
+"$python" -E -s -B pilot/test_sse_backpressure.py "$scratch/runtime/pilot"
 # Run the complete import and inference smoke only after moving the runtime.
 mv "$scratch/runtime" "$scratch/moved runtime"
 runtime="$scratch/moved runtime"

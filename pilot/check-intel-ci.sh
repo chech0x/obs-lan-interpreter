@@ -41,6 +41,7 @@ PY
 cargo fetch --locked
 cargo build --locked --offline --release --bin pilot
 "$driver" -E -s -B pilot/test_captions_transport.py "$PWD/target/release/pilot"
+"$driver" -E -s -B pilot/test_sse_backpressure.py "$PWD/target/release/pilot"
 lipo target/release/pilot -verify_arch x86_64
 # Scratch validator inputs only. Actual Intel cold HOME starts empty.
 mkdir "$scratch/voice-argument" "$scratch/whisper-argument"
