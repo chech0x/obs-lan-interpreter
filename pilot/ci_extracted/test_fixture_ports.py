@@ -17,7 +17,7 @@ class FixturePorts(unittest.TestCase):
                 http, pcm = fixture_ports('thin-cold', state, root)
             self.assertEqual((http, pcm), (23451, 23452))
             (state/'http-port.json').write_text(json.dumps({'port': http}))
-            with patch('check.port', side_effect=[23451, 23453]):
+            with patch('check.port', side_effect=[23451, 23453]), patch('check.listen_closed', return_value=True):
                 warm_http, warm_pcm = fixture_ports('thin-warm', state, root)
             self.assertEqual((warm_http, warm_pcm), (http, 23453))
             self.assertEqual(json.loads((state/'http-port.json').read_text())['port'], http)
