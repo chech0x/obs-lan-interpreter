@@ -115,11 +115,16 @@ while data:=source.read(4):
                 assert all(not line or line.startswith(b":") for line in extra.splitlines())
                 assert time.monotonic()-revoke_started<3, "keyless revocation did not close SSE promptly"
             config.write_text(json.dumps({"fixed_lan_access":"radio-overlays"}),encoding="utf-8")
+            # Keep a second SSE connection unread while the normal listener
+            # receives audio from two independent clients.
+            stalled,stalled_response=get(http_port,"/stream")
             audio,radio=get(http_port,"/stream")
-            with closing(audio):
-                assert radio.status==200
+            second,radio2=get(http_port,"/stream")
+            with closing(stalled), closing(audio), closing(second):
+                assert stalled_response.status==radio.status==radio2.status==200
                 pcm(ingress)
                 assert event(radio,"audio")["mp3"]=="AUDIO_FIXTURE"
+                assert event(radio2,"audio")["mp3"]=="AUDIO_FIXTURE"
             config.write_text('{"fixed_lan_access": garbage}',encoding="utf-8")
             status(http_port,"/",403)
         finally:
