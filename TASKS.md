@@ -80,3 +80,8 @@ Al cerrar: anotar commit o ejecución, qué fue frío/caliente, cuál era el hos
 - [x] Validar en el laboratorio el dock del ZIP nativo de Windows y recuperar su radio con el mismo QR desde ese mismo ZIP.
 - [x] Repetir las pruebas del dock y recuperación en el runner Windows; pasaron las tres plataformas en [run 48925795903](https://github.com/chech0x/obs-lan-interpreter/actions/runs/48925795903).
 - [ ] Conectar la evidencia y el par instalador/fuentes al tag de release en un entorno protegido. El responsable autorizó publicar v0.0.1 sin hacer obligatorias las pruebas manuales; el tag mantiene obligatoria la validación automática nativa.
+
+## I/O no bloqueante – 16 de diciembre de 2026
+
+- [x] Separar los eventos de subtítulos y limitar la cola de Piper. Usar avisos de PCM y configuración fuera del hilo de transcripción. [Diseño y pruebas](docs/nonblocking-io.md).
+- [ ] Verificar el ZIP/PKG exacto en Windows x64, macOS Intel y Apple Silicon. Medir p50/p95 desde el fin de voz hasta el primer subtítulo visible y el primer sonido audible con distintos largos, carga y grabación activa. Conservar las pruebas de sentido, orden y ausencia de solapamiento.

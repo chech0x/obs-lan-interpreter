@@ -50,12 +50,21 @@ with tempfile.TemporaryDirectory() as directory:
     base=Path(directory)
     config=base/"settings.json"
     worker=base/"worker.py"
-    worker.write_text("""import sys,json,struct
+    worker.write_text("""import sys,json,struct,time
+from pathlib import Path
 print('READY',flush=True)
 source=sys.stdin.buffer
 while data:=source.read(4):
     source.read(struct.unpack('<I',data)[0])
-    print(json.dumps(dict(es='<img src=x onerror=alert(1)>',en='English phrase',mp3='AUDIO_FIXTURE')),flush=True)
+    print(json.dumps(dict(event='original',es='<img src=x onerror=alert(1)>')),flush=True)
+    print(json.dumps(dict(event='translated',en='English phrase')),flush=True)
+    print('{}',flush=True)
+    gate=Path(__file__).with_name('release-audio')
+    end=time.monotonic()+12
+    while not gate.is_file() and time.monotonic()<end:
+        time.sleep(.01)
+    assert gate.is_file(), 'captions did not arrive before voice was released'
+    print(json.dumps(dict(event='audio',es='<img src=x onerror=alert(1)>',en='English phrase',mp3='AUDIO_FIXTURE')),flush=True)
 """,encoding="utf-8")
     http_port=free_port()
     ingress=free_port()
@@ -98,6 +107,7 @@ while data:=source.read(4):
                 pcm(ingress)
                 assert event(orig,"caption")=={"text":"<img src=x onerror=alert(1)>"}
                 assert event(trans,"caption")=={"text":"English phrase"}
+                (base/"release-audio").touch()
                 assert event(trans,"clear")=={}
                 config.write_text(json.dumps({"fixed_lan_access":"key"}),encoding="utf-8")
                 revoke_started=time.monotonic()

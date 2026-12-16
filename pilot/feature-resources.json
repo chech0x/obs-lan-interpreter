@@ -15,6 +15,7 @@
       "scripts/native_voice.py": "pilot/native_voice.py",
       "scripts/native_argos.py": "pilot/native_argos.py",
       "scripts/argos_overlay.py": "pilot/argos_overlay.py",
+      "scripts/speech_output.py": "pilot/speech_output.py",
       "scripts/wav_packet.py": "pilot/wav_packet.py"
     }
   },

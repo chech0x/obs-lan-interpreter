@@ -5,7 +5,9 @@ import io
 import json
 import os
 import platform
+import re
 import struct
+import subprocess
 import threading
 import sys
 import wave
@@ -34,10 +36,11 @@ from mac_model_state import Coordinator, publish_to, publish_worker_to
 from mac_translation import translate
 from native_argos import ready_for_worker
 from argos_overlay import activate
-from wav_packet import PcmWavLimitError, wav_packet
+from wav_packet import wav_packet
 from speech_gate import analyze, confidence_from_segments, reject_text
 from silero_gate import OptionalVeto
 from transcript_recording import Recorder
+from speech_output import EventWriter, VoiceQueue, piper_wavs
 
 MODELS = tuple(WHISPER_CATALOG)
 
@@ -117,6 +120,7 @@ def main():
     argos_assets = os.environ.get("OBS_LAN_MAC_ARGOS")
     argos_marker = os.environ.get("OBS_LAN_MAC_ARGOS_READY")
     silero_asset = Path(__file__).resolve().parent.parent / "filters" / "silero-vad.onnx"
+    silero_present = silero_asset.is_file()
     def config():
         return settings(path, "", models=MODELS, default_model=args.default_model,
                         allow_argos=ready_for_worker(argos_assets, argos_marker),
@@ -166,8 +170,13 @@ def main():
         filename = f"ggml-{name}.bin"
         return fetch_one(args.models, filename, FILES[filename], progress=progress, current=current)
     coordinator = Coordinator(selection, fetch, load, publish_to(state_path, lambda: actual_backend))
-    publish_worker = publish_worker_to(state_path)
-    publish_worker(engine="", silero="off" if silero_asset.is_file() else "unavailable")
+    save_status = publish_worker_to(state_path)
+    live_status = {"engine": "", "silero": "off" if silero_present else "unavailable"}
+    def publish_worker(**changes):
+        # Only the speech thread writes this snapshot; no file access here.
+        nonlocal live_status
+        live_status = {**live_status, **changes}
+
     last_engine = None
     last_incompatible = None
     voice = PiperVoice.load(args.voice)
@@ -190,12 +199,70 @@ def main():
         import imageio_ffmpeg
         ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
     stop = threading.Event()
+    snapshot = config()
+    def refresh_settings():
+        nonlocal snapshot
+        while not stop.is_set():
+            try:
+                snapshot = config()
+                save_status(**live_status)
+            except (OSError, ValueError):
+                # A torn replacement must not interrupt live speech.
+                pass
+            stop.wait(.10)
+    threading.Thread(target=refresh_settings, daemon=True, name="speech-settings").start()
     threading.Thread(target=coordinator.run, args=(stop,), daemon=True,
                      name="whisper-models").start()
     trace = os.environ.get("OBS_LAN_PILOT_TRACE") == "1"
     frame = 0
     recorder = Recorder(Path(path).parent) if path else None
+    def write_event(payload):
+        print(json.dumps(payload), flush=True)
+
+    streaming = os.environ.get("OBS_LAN_WORKER_EVENTS") == "1"
     print("READY", flush=True)
+    writer = EventWriter(write_event) if streaming else None
+    def send(payload):
+        if writer is None:
+            write_event(payload)
+        else:
+            writer.submit(payload)
+
+    def render(job):
+        number, fields = job
+        trace_stage(trace, number, "piper-start", chars=len(fields["en"]))
+        # Piper, not the punctuation check, decides the native sentence
+        # boundaries. One-sentence WAVs keep their previous playback path.
+        if streaming and wav_output and re.search(r"[.!?]\s+\S", fields["en"]):
+            for part, raw in enumerate(piper_wavs(voice.synthesize(fields["en"]))):
+                trace_stage(trace, number, "piper-part", part=part, wav_bytes=len(raw))
+                yield dict(fields, stream_phrase=number, stream_part=part, **wav_packet(raw))
+            return
+        output = io.BytesIO()
+        with wave.open(output, "wb") as dst:
+            voice.synthesize_wav(fields["en"], dst)
+        raw_audio = output.getvalue()
+        trace_stage(trace, number, "piper-wav", wav_bytes=len(raw_audio))
+        if wav_output:
+            clip = wav_packet(raw_audio)
+        else:
+            mp3 = subprocess.run([ffmpeg, "-nostdin", "-v", "error", "-i", "pipe:0",
+                                  "-c:a", "libmp3lame", "-b:a", "64k", "-f", "mp3", "pipe:1"],
+                                 input=raw_audio, capture_output=True, check=True, timeout=10).stdout
+            if not mp3:
+                raise ValueError("empty synthesized audio")
+            clip = {"mp3": base64.b64encode(mp3).decode("ascii")}
+        trace_stage(trace, number, "worker-output")
+        yield {**fields, **clip}
+
+    def voice_error(exc):
+        print(f"speech worker: Piper skipped a clip: {type(exc).__name__}", file=sys.stderr, flush=True)
+
+    def send_audio(event):
+        if not writer.submit({"event": "audio", **event}, audio=True):
+            trace_stage(trace, 0, "audio-output-queue-full")
+
+    voice_queue = VoiceQueue(render, send_audio, voice_error) if streaming else None
     while raw := read_exact(sys.stdin.buffer, 4):
         n, = struct.unpack("<I", raw)
         if not 44 <= n <= 256000:
@@ -206,7 +273,7 @@ def main():
         frame += 1
         trace_stage(trace, frame, "worker-input", wav_bytes=n)
         try:
-            c = config()
+            c = snapshot
             engine = c.get("translation_engine", "whisper")
             if engine != last_engine:
                 publish_worker(engine="")
@@ -219,14 +286,14 @@ def main():
                           file=sys.stderr, flush=True)
                     last_incompatible = requested
                 publish_worker(engine="")
-                print("{}", flush=True)
+                send({})
                 continue
             last_incompatible = None
             pcm_bytes = pcm(data)
             speech = analyze(pcm_bytes)
             if not speech.admitted:
                 trace_stage(trace, frame, "acoustic-rejected", reason=speech.reason)
-                print("{}", flush=True)
+                send({})
                 continue
             desired = lab_override or (str(silero_asset) if c.get("experimental_silero") else None)
             if desired != silero_target:
@@ -237,10 +304,10 @@ def main():
                 publish_worker(silero="active" if silero.detector is not None else "unavailable")
                 if not keep:
                     trace_stage(trace, frame, "acoustic-rejected", reason="silero")
-                    print("{}", flush=True)
+                    send({})
                     continue
             else:
-                publish_worker(silero="off" if silero_asset.is_file() else "unavailable")
+                publish_worker(silero="off" if silero_present else "unavailable")
             audio = np.frombuffer(pcm_bytes, dtype="<i2").astype(np.float32) / 32768
             common = dict(language=c["source"], initial_prompt=c["hint"],
                           no_context=True, no_timestamps=True, suppress_nst=True, temperature_inc=0.)
@@ -258,58 +325,52 @@ def main():
                 argos = None  # Release Argos weights when returning to Whisper.
             if not coordinator.lock.acquire(blocking=False):
                 trace_stage(trace, frame, "model-busy")
-                print("{}", flush=True)
+                send({})
                 continue
             try:
                 if coordinator.model is None:
                     trace_stage(trace, frame, "model-missing")
-                    print("{}", flush=True)
+                    send({})
                     continue
                 # Downloads may leave the previous context active. Recheck the
                 # actual model inside the coordinator lock before decoding.
                 if not whisper_catalog_compatible(coordinator.active, c["source"], c["target"], engine):
                     trace_stage(trace, frame, "active-model-incompatible")
-                    print("{}", flush=True)
+                    send({})
                     continue
                 pair = translate(engine, c["source"], decode, traced_argos,
-                                 lambda text, confidence: reject_text(text, speech, confidence))
+                                 lambda text, confidence: reject_text(text, speech, confidence),
+                                 on_original=(lambda text: send({"event": "original", "es": text})) if streaming else None)
             finally:
                 coordinator.lock.release()
             if not pair:
                 trace_stage(trace, frame, "text-rejected")
-                print("{}", flush=True)
+                send({})
                 continue
             original, translated = pair
+            if streaming:
+                send({"event": "translated", "en": translated})
             if recorder is not None:
                 recorder.submit(original, translated)
-            trace_stage(trace, frame, "piper-start", chars=len(translated))
-            output = io.BytesIO()
-            with wave.open(output, "wb") as dst:
-                voice.synthesize_wav(translated, dst)
-            raw_audio = output.getvalue()
-            trace_stage(trace, frame, "piper-wav", wav_bytes=len(raw_audio))
-            if wav_output:
-                clip = wav_packet(raw_audio)
-            else:
-                mp3 = subprocess.run([ffmpeg, "-nostdin", "-v", "error", "-i", "pipe:0",
-                                      "-c:a", "libmp3lame", "-b:a", "64k", "-f", "mp3", "pipe:1"],
-                                     input=raw_audio, capture_output=True, check=True, timeout=10).stdout
-                if not mp3:
-                    raise ValueError("empty synthesized audio")
-                clip = {"mp3": base64.b64encode(mp3).decode("ascii")}
-            trace_stage(trace, frame, "worker-output")
+            packet = dict(es=original, en=translated, source_lang=c["source"] if c["source"] != "auto" else "und",
+                          target_lang="en", translation_engine=engine)
             publish_worker(engine=engine)
-            print(json.dumps(dict(es=original, en=translated, source_lang=c["source"] if c["source"] != "auto" else "und",
-                                  target_lang="en", translation_engine=engine, **clip)), flush=True)
-        except PcmWavLimitError as exc:
-            print(f"mac speech worker: skipped translated phrase: {exc}; "
-                  f"engine={engine} ASR_chars={len(original)} translated_chars={len(translated)}",
-                  file=sys.stderr, flush=True)
-            print(json.dumps({"error": type(exc).__name__}), flush=True)
+            if voice_queue is not None:
+                if not voice_queue.submit((frame, packet)):
+                    trace_stage(trace, frame, "voice-queue-full")
+                send({})
+            else:
+                send(next(render((frame, packet))))
+        except BrokenPipeError:
+            raise
         except Exception as exc:
-            print(f"mac speech worker: {type(exc).__name__}", file=sys.stderr, flush=True)
-            print(json.dumps({"error": type(exc).__name__}), flush=True)
+            print(f"speech worker: {type(exc).__name__}", file=sys.stderr, flush=True)
+            send({"error": type(exc).__name__})
 
+    stop.set()
+    if voice_queue is not None:
+        voice_queue.close()
+        writer.close()
     if recorder is not None:
         recorder.close()
     if allow_metal and guard:

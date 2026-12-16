@@ -3,11 +3,13 @@
 from mac_argos import admissible_translation
 
 
-def translate(engine, source, decode, argos, rejected):
+def translate(engine, source, decode, argos, rejected, *, on_original=None):
     """Return source and translation, or None for empty/rejected speech."""
     original, source_probability = decode(False)
     if not original or rejected(original, source_probability):
         return None
+    if on_original is not None:
+        on_original(original)
     if engine == "argos":
         if source != "es":
             raise ValueError("Argos requires explicit Spanish to English")
