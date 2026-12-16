@@ -107,6 +107,7 @@ def main():
                         assert payload.get('translation_engine')=='argos' and payload.get('codec')=='pcm-wav'
                         assert payload.get('es') and payload.get('en')
                         wav=base64.b64decode(payload['audio'],validate=True)
+                        (session/(name+'.wav')).write_bytes(wav)
                         with wave.open(io.BytesIO(wav)) as w:
                             data=w.readframes(w.getnframes())
                             assert any(data) and w.getnframes()>0
