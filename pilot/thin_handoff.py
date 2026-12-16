@@ -100,7 +100,7 @@ def build(work, resources, libobs_source, simde_source, *, arch="arm64", intel_b
     if f"release: {RUST}" not in rustc or f"host: {target}" not in rustc:
         raise ValueError("receipt requires matching pinned native Rust")
     if (arch == "x86_64") != (intel_build_dir is not None):
-        raise ValueError("Intel requires its exact scratch CPU wheel and source")
+        raise ValueError("Intel requires its exact scratch native wheel and source")
     sysroot = Path(command("rustc", "--print", "sysroot").decode().strip())
     rustsrc = sysroot / "lib/rustlib/src/rust"
     if not (rustsrc / "library/std/src/lib.rs").is_file():
@@ -131,7 +131,7 @@ def build(work, resources, libobs_source, simde_source, *, arch="arm64", intel_b
     if intel_build_dir is not None:
         sdist, legal, intel = stage_intel(resources, intel_build_dir, commit)
         receipt["intel_whisper"] = intel
-        receipt["third_party_runtime"] = "Only exact source-built Whisper CPU wheel embedded; other dependencies fetched"
+        receipt["third_party_runtime"] = "Only exact source-built Whisper CPU/Metal wheel embedded; other dependencies fetched"
     with source.open("xb") as stream, gzip.GzipFile(fileobj=stream, mode="wb", mtime=0, filename="") as gz, \
          tarfile.open(fileobj=gz, mode="w|", format=tarfile.PAX_FORMAT) as out:
         tree = command("git", "archive", "--format=tar", commit)

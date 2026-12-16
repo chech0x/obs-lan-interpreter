@@ -1,11 +1,12 @@
 import hashlib
 import http.server
+import re
 import tempfile
 import threading
 import unittest
 from pathlib import Path
 
-from mac_assets import fetch_one, Cancelled
+from mac_assets import FILES, WHISPER, WHISPER_CATALOG, fetch_one, Cancelled
 from mac_model_state import Coordinator
 
 
@@ -19,6 +20,24 @@ class Fixture(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
+
+class CatalogTest(unittest.TestCase):
+    def test_native_ui_web_labels_and_assets_agree(self):
+        root = Path(__file__).resolve().parent.parent
+        header = (root / "obs/whisper-catalog.h").read_text(encoding="utf-8")
+        rows = re.findall(r'^    \{"([^"]+)", "([^"]+)", "([^"]+)"\},$', header, re.MULTILINE)
+        web = (root / "pilot/index.html").read_text(encoding="utf-8")
+        js = web.split("const modelNames=Object.freeze(", 1)[1].split(");", 1)[0]
+        import json
+        self.assertEqual(list(json.loads(js)), list(WHISPER_CATALOG))
+        self.assertEqual([row[0] for row in rows], list(WHISPER_CATALOG))
+        self.assertEqual(len(rows), 15)
+        self.assertEqual(sum(key.endswith(".en") for key in WHISPER_CATALOG), 4)
+        self.assertIn("large-v3-turbo", WHISPER_CATALOG)
+        for key, (digest, size) in WHISPER_CATALOG.items():
+            self.assertRegex(digest, r"^[0-9a-f]{64}$")
+            self.assertGreater(size, 0)
+            self.assertEqual(FILES[f"ggml-{key}.bin"], (WHISPER, digest, size))
 
 class DownloadTest(unittest.TestCase):
     def setUp(self):

@@ -1,7 +1,7 @@
 # Subtítulos originales y traducidos en OBS
 
 1. Activa el filtro **LAN Interpreter Capture** y espera que la radio esté lista.
-2. En las propiedades del filtro, usa **Copiar URL del original** o **Copiar URL del traducido**. Si dice «esperando radio», vuelve a abrir el filtro.
+2. En las propiedades del filtro, usa **Copiar URL del original (.local)** o **Copiar URL del traducido (.local)**. Ambos tienen una opción **(IP)** si el nombre local no resuelve. Si falta la dirección, activa la radio y vuelve a abrir el filtro.
 3. En OBS, agrega una **Fuente de navegador** por cada idioma que quieras mostrar. Desmarca «Archivo local», pega su URL y usa, por ejemplo, 1920 × 180. Mueve la fuente a la parte inferior de la escena. Si no quieres verla, desactiva esa fuente. Las páginas son transparentes y no reproducen audio.
 4. Para escuchar, usa **Copiar URL de la radio**. Los subtítulos usan las frases que procesa el intérprete y se limpian al quedar sin texto o perder la conexión.
 

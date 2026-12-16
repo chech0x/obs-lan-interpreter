@@ -47,20 +47,29 @@ def settings(path, default_hint, spanish=False, models=DEFAULT_MODELS, *, defaul
         raise ValueError("unsupported translation engine")
     return config
 
+def whisper_catalog_compatible(model, source, target, engine):
+    """Check the effective route, including fallback when Argos isn't ready."""
+    if model.endswith(".en"):
+        return source == target == "en" and engine == "whisper"
+    if model == "large-v3-turbo":
+        return (source == target == "en" and engine == "whisper"
+                or (source, target, engine) == ("es", "en", "argos"))
+    return True
 
-def metal_allowed(system, machine, environment):
-    if (system != "darwin" or machine.lower() not in ("arm64", "aarch64")
-            or environment.get("OBS_LAN_MAC_WHISPER_BACKEND") == "cpu"
+
+
+def metal_allowed(system, machine, environment, *, query=None):
+    """Permit a native Mac to run a probe, without claiming GPU capability."""
+    if (system != "darwin" or machine.casefold() not in {"arm64", "aarch64", "x86_64", "amd64"}
+            or environment.get("OBS_LAN_MAC_WHISPER_BACKEND", "").casefold() == "cpu"
             or environment.get("GGML_METAL_DEVICES") == "0"):
         return False
-    # A virtual Mac advertises a paravirtual Metal device. Use the CPU
-    # before importing ggml so it never initializes that device's shaders.
+    query = query or subprocess.check_output
     try:
-        model = subprocess.check_output(["/usr/sbin/sysctl", "-n", "hw.model"],
-                                        text=True, timeout=2).strip()
+        return query(["/usr/sbin/sysctl", "-n", "kern.hv_vmm_present"],
+                     text=True, timeout=2).strip() == "0"
     except (OSError, subprocess.SubprocessError):
         return False
-    return bool(model) and not model.startswith("VirtualMac")
 
 
 def configure_cpu_whisper(platform_name, environment):

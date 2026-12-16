@@ -18,7 +18,7 @@ import qrcode
 from native_voice import provision_voice
 from native_argos import maintain, supported, verified
 from argos_overlay import cached, publish
-from supervise_macos import Links, local_transport_check, run, status, urls
+from supervise_macos import Links, local_transport_check, persisted_http_port, run, status, urls
 
 
 def binding(ip, host, http, pcm, key, *, fixture=False):
@@ -200,6 +200,8 @@ def live(args):
             return
         fixture=args.fixture
         http,pcm=(int(os.environ["ONLY_CI_HTTP"]),int(os.environ["OBS_LAN_PILOT_PCM_PORT"])) if fixture else (8765,8766)
+        if not fixture:
+            http=persisted_http_port(base, http)
         key=secrets.token_hex(16)
         host=socket.gethostname().split(".",1)[0]
         try:
@@ -300,7 +302,7 @@ def live(args):
                 Path(__file__).with_name("worker_macos.py"),models,voice,stop.is_set,launch,
                 local_transport_check,lambda radio: radio.stop(),lambda url, path: qrcode.make(url).save(path),
                 os.startfile,stop.wait,pcm_wav=True,external_links=links,pcm_port=pcm,
-                announce=not fixture,register_service=register_service,argos_dynamic=True)
+                announce=not fixture,register_service=register_service,argos_dynamic=True, state_dir=None if fixture else base)
         finally:
             stop.set()
             if observer is not None:

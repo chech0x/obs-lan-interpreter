@@ -15,28 +15,73 @@ import zipfile
 from thin_handoff import (ROOT, LICENSE, NOTICE, RUST, tracked_is_safe, write_member,
                           sha256, command, add_cargo_sources)
 
+from feature_resources import resource_map, verify_payload
+from whisper_windows import (EXTENSION, MANIFEST, RECEIPT, MAX_CUDA_EXTENSION_BYTES,
+                             validate_inventory, verified_extension)
+
 PREFIX = "plugins/obs-lan-interpreter/"
 DATA = PREFIX + "data/"
 BOOT = DATA + "native-runtime/bootstrap/"
-WORKER = DATA + "native-runtime/scripts/"
 BINARIES = {PREFIX+"obs-lan-interpreter.dll": True, DATA+"native-runtime/pilot.exe": False,
             DATA+"native-runtime/windows-owner.exe": False}
 LOCKS = ("windows-x64-wav-runtime.lock", "windows-x64-argos-extra.lock")
-SCRIPTS = ("worker_macos.py", "worker.py", "transcript_recording.py", "settings_contract.py", "speech_gate.py", "silero_gate.py",
-           "mac_assets.py", "mac_translation.py", "mac_argos.py", "argos_assets.py",
-           "mac_model_state.py", "supervise_macos.py", "native_voice.py",
-           "native_argos.py", "argos_overlay.py", "wav_packet.py", "supervise_windows.py")
 FILES = {"INSTALL.md": "docs/windows-thin.md", "LICENSE": "LICENSE",
          "RUST-STDLIB-COPYRIGHT.html": "RUST-STDLIB-COPYRIGHT.html"}
 FILES.update({BOOT+n: "pilot/ci_bootstrap/"+n for n in ("windows-runtime.ps1", *LOCKS)})
-FILES.update({WORKER+n: "pilot/"+n for n in SCRIPTS})
-SMART_ASSETS = ("score_pipe.py", "whisper_features_upstream.py", "LICENSE",
-                "LICENSE.pipecat-features", "LICENSE.apache-2.0", "smart-turn-v3.2-cpu.onnx")
-FILES.update({DATA+"native-runtime/smart-turn/"+n: "pilot/smart-turn/"+n
-              for n in SMART_ASSETS})
-SMART_MODEL = DATA + "native-runtime/smart-turn/smart-turn-v3.2-cpu.onnx"
-SMART_SHA = "2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f"
+FEATURE_FILES = resource_map("windows-x64")
+FILES.update({DATA+"native-runtime/"+name: source for name, source in FEATURE_FILES.items()})
 BUILD_FILE = DATA + "BUILD-RECEIPT.json"
+CUDA_DIRECTORY = BOOT + "cuda-extension/"
+CUDA_FILES = {CUDA_DIRECTORY + name for name in (EXTENSION, MANIFEST, RECEIPT)}
+CUDA_SOURCE = {
+    "name": "pywhispercpp-1.5.1.tar.gz",
+    "url": "https://pypi.org/project/pywhispercpp/1.5.1/#files",
+    "sha256": "5df897e5dd9d9f16804fc937bd85b9f5880a0b29a55f8843585e0e03d76195e5",
+}
+CUDA_NOTICES = {
+    "licenses/pywhispercpp.txt": ("LICENSE", "ecb64e35ec850415748fcf5d688cdab6480e58bd0cd4bfa369fa505ab3d497e8"),
+    "licenses/pybind11.txt": ("pybind11/LICENSE", "83965b843b98f670d3a85bd041ed4b372c8ec50d7b4a5995a83ac697ba675dcb"),
+    "licenses/whisper-ggml.txt": ("whisper.cpp/LICENSE", "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d"),
+}
+
+
+def cuda_upstream(source):
+    raw = source.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != CUDA_SOURCE["sha256"]:
+        raise ValueError("CUDA packaging requires the pinned upstream source distribution")
+    notices = {}
+    with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as tar:
+        for name, (member, digest) in CUDA_NOTICES.items():
+            entry = tar.getmember("pywhispercpp-1.5.1/" + member)
+            if not entry.isfile():
+                raise ValueError("Unexpected CUDA source license member")
+            value = tar.extractfile(entry).read()
+            if hashlib.sha256(value).hexdigest() != digest:
+                raise ValueError("CUDA source license does not match receipt")
+            notices[name] = value
+    return raw, notices
+
+
+def verify_cuda_payload(read):
+    binary = read(CUDA_DIRECTORY + EXTENSION)
+    receipt = read(CUDA_DIRECTORY + RECEIPT)
+    manifest = read(CUDA_DIRECTORY + MANIFEST)
+    for value, limit in ((binary, MAX_CUDA_EXTENSION_BYTES), (receipt, 256), (manifest, 4096)):
+        if not 0 < len(value) < limit:
+            raise ValueError("Invalid CUDA payload size")
+    windows_pe(binary, dll=True)
+    validated = validate_inventory(hashlib.sha256(binary).hexdigest(), receipt, manifest)
+    if validated != (12, (75, 80, 86, 89, 90), (90,)):
+        raise ValueError("CUDA payload does not match the tracked build targets")
+
+
+def cuda_payload(root):
+    if {path.name for path in root.iterdir()} != {EXTENSION, MANIFEST, RECEIPT}:
+        raise ValueError("CUDA payload requires exactly the extension and its two receipts")
+    verified_extension(root)
+    files = {name: (root / name.removeprefix(CUDA_DIRECTORY)).read_bytes() for name in CUDA_FILES}
+    verify_cuda_payload(files.__getitem__)
+    return files
 
 
 def windows_pe(blob, *, dll):
@@ -54,22 +99,43 @@ def windows_pe(blob, *, dll):
 def verify_zip(path):
     with zipfile.ZipFile(path) as archive:
         names = archive.namelist()
-        expected = set(FILES) | set(BINARIES) | {BUILD_FILE}
-        if len(names) != len(expected) or set(names) != expected or archive.testzip() is not None:
+        payload = set(FILES) | set(BINARIES)
+        has_cuda = bool(CUDA_FILES.intersection(names))
+        if has_cuda:
+            payload |= CUDA_FILES | CUDA_NOTICES.keys()
+        expected = payload | {BUILD_FILE}
+        if len(names) != len(expected) or set(names) != expected:
             raise ValueError("Thin ZIP payload mismatch; extra or missing files")
+        if has_cuda and not 0 < archive.getinfo(CUDA_DIRECTORY + EXTENSION).file_size < MAX_CUDA_EXTENSION_BYTES:
+            raise ValueError("Invalid CUDA payload size")
+        if archive.testzip() is not None:
+            raise ValueError("Thin ZIP payload CRC mismatch")
+        receipt = json.loads(archive.read(BUILD_FILE))
+        native = receipt.get("native_build")
+        if (native or str(receipt.get("scope", "")).startswith("Native release candidate ")) and not has_cuda:
+            raise ValueError("Normal Windows package must include CUDA; CPU is a runtime fallback")
+        verify_payload("windows-x64", lambda name: archive.read(DATA+"native-runtime/"+name))
         for key, dll in BINARIES.items():
             windows_pe(archive.read(key), dll=dll)
         for name, digest in (("LICENSE", LICENSE), ("RUST-STDLIB-COPYRIGHT.html", NOTICE)):
             if hashlib.sha256(archive.read(name)).hexdigest() != digest:
                 raise ValueError("ZIP legal notice mismatch")
-        receipt = json.loads(archive.read(BUILD_FILE))
+        if has_cuda:
+            if not native or native.get("mode") != "private-no-fixture":
+                raise ValueError("CUDA payload requires a normal non-fixture build")
+            if receipt.get("cuda_upstream") != CUDA_SOURCE:
+                raise ValueError("CUDA source provenance is missing")
+            verify_cuda_payload(archive.read)
+            for name, (_, digest) in CUDA_NOTICES.items():
+                if hashlib.sha256(archive.read(name)).hexdigest() != digest:
+                    raise ValueError("CUDA legal notice mismatch")
+        elif "cuda_upstream" in receipt:
+            raise ValueError("CPU package must not declare CUDA upstream")
         for key, digest in receipt["files"].items():
             if hashlib.sha256(archive.read(key)).hexdigest() != digest:
                 raise ValueError("ZIP content hash mismatch")
-        if set(receipt["files"]) != (set(FILES) | set(BINARIES)):
+        if set(receipt["files"]) != payload:
             raise ValueError("Incomplete ZIP receipt")
-        if archive.getinfo(SMART_MODEL).file_size != 8679182 or hashlib.sha256(archive.read(SMART_MODEL)).hexdigest() != SMART_SHA:
-            raise ValueError("Smart Turn model digest mismatch")
         return receipt
 
 
@@ -84,7 +150,9 @@ def assert_no_fixture(files):
 
 
 
-def draft(work, module, pilot, owner, build_record=None):
+def draft(work, module, pilot, owner, build_record=None, cuda_extension_dir=None, cuda_source_dist=None):
+    if bool(cuda_extension_dir) != bool(cuda_source_dist):
+        raise ValueError("CUDA packaging requires both --cuda-extension-dir and --cuda-source-dist")
     if subprocess.call(["git", "diff", "--quiet", "HEAD", "--"], cwd=ROOT):
         raise ValueError("Package must be generated against a clean tracked commit")
     commit = command("git", "rev-parse", "HEAD").decode().strip()
@@ -116,6 +184,15 @@ def draft(work, module, pilot, owner, build_record=None):
     tag = release_tag()
     if tag and not native_receipt:
         raise ValueError("Native release cannot include a fixture")
+    cuda_source_bytes = None
+    if native_receipt and not cuda_extension_dir:
+        raise ValueError("Normal Windows package must include CUDA; CPU is a runtime fallback")
+    if cuda_extension_dir:
+        if not native_receipt:
+            raise ValueError("CUDA payload requires a normal non-fixture build")
+        files.update(cuda_payload(cuda_extension_dir))
+        cuda_source_bytes, notices = cuda_upstream(cuda_source_dist)
+        files.update(notices)
     receipt = {
         "scope": f"Native release candidate {tag}" if tag else "Private Windows x64 thin checkout",
         "native_build": native_receipt,
@@ -124,6 +201,8 @@ def draft(work, module, pilot, owner, build_record=None):
         "obs_buildspec": json.loads((ROOT / "obs/buildspec.json").read_text()),
         "files": {n: hashlib.sha256(b).hexdigest() for n,b in sorted(files.items())},
     }
+    if cuda_source_bytes is not None:
+        receipt["cuda_upstream"] = CUDA_SOURCE
     source = work / f"obs-lan-interpreter-windows-x64-{variant}-source.tar.gz"
     with source.open("xb") as stream, gzip.GzipFile(fileobj=stream, mode="wb", mtime=0, filename="") as gz, \
          tarfile.open(fileobj=gz, mode="w|", format=tarfile.PAX_FORMAT) as out:
@@ -134,6 +213,8 @@ def draft(work, module, pilot, owner, build_record=None):
                 if not member.isfile() or not tracked_is_safe(member.name):
                     raise ValueError(f"Unexpected source member {member.name!r}")
                 write_member(out, "project/"+member.name, inp.extractfile(member).read(), member.mode&0o755)
+        if cuda_source_bytes is not None:
+            write_member(out, "upstream/" + CUDA_SOURCE["name"], cuda_source_bytes)
         add_cargo_sources(out)
         for p in sorted(rustsrc.rglob("*")):
             if p.is_symlink():
@@ -162,5 +243,8 @@ if __name__=="__main__":
     parser.add_argument("--pilot",required=True,type=Path)
     parser.add_argument("--owner",required=True,type=Path)
     parser.add_argument("--normal-build-receipt", type=Path)
+    parser.add_argument("--cuda-extension-dir", type=Path)
+    parser.add_argument("--cuda-source-dist", type=Path)
     args=parser.parse_args()
-    draft(args.work,args.module,args.pilot,args.owner,args.normal_build_receipt)
+    draft(args.work,args.module,args.pilot,args.owner,args.normal_build_receipt,
+          args.cuda_extension_dir,args.cuda_source_dist)

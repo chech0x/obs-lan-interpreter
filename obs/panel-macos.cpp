@@ -1,3 +1,4 @@
+#include "whisper-catalog.h"
 #include "panel-activity-labels.h"
 #include "transcript-controls.h"
 #include <cstddef>
@@ -85,11 +86,9 @@ bool publicRadio(const QDir &directory)
 
 QString modelName(const QString &active)
 {
-    if (active=="base") return QStringLiteral("Base");
-    if (active=="small") return QStringLiteral("Small");
-    if (active=="small-q5_1") return QStringLiteral("Small (Q5)");
-    if (active=="medium-q5_0") return QStringLiteral("Medium (Q5)");
-    if (active=="large-v3-q5_0") return QStringLiteral("Large v3 (Q5)");
+    for (const auto &model : lan_whisper_models)
+        if (active == QLatin1String(model.id))
+            return QString::fromLatin1(model.name);
     return {};
 }
 

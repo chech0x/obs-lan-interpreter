@@ -4,14 +4,25 @@ use std::{env,io::{self,BufRead,BufReader,Read,Write},net::{SocketAddr,TcpListen
 use std::os::windows::process::CommandExt;
 
 const PAGE: &str=include_str!("../../pilot/index.html");
-struct Last{seq:u64, audio:std::collections::VecDeque<(u64,Arc<str>)>,captions:Option<(Caption,Instant)>}
+struct Last{seq:u64, audio:std::collections::VecDeque<(u64,Arc<str>)>,captions:[CaptionState;2]}
+#[derive(Default)]
+struct CaptionState { seq:u64, current:Option<(String,Instant)> }
+impl CaptionState {
+    fn push(&mut self,text:String,at:Instant) {
+        self.seq+=1;
+        self.current=Some((text,at));
+    }
+}
 const EVENT_HISTORY:usize=24;
 impl Last {
     fn push_audio(&mut self,data:&str,captions:Option<(Caption,Instant)>,refresh_caption:bool)->u64 {
         self.seq+=1;
         if self.audio.len()>=EVENT_HISTORY {self.audio.pop_front();}
         self.audio.push_back((self.seq,Arc::from(data.trim())));
-        if refresh_caption {self.captions=captions;}
+        if let Some(((original,translated),at))=captions.filter(|_|refresh_caption) {
+            self.captions[0].push(original,at);
+            self.captions[1].push(translated,at);
+        }
         self.seq
     }
 }
@@ -86,6 +97,26 @@ fn verify_audio_marker(line: &str) -> bool {
         (line.contains("\"codec\": \"pcm-wav\"") && line.contains("\"audio\":"))
 }
 
+fn known_whisper_model(name: &str) -> bool {
+    include_str!("../../obs/whisper-catalog.h").lines().any(|row| {
+        row.trim_start()
+            .strip_prefix("{\"")
+            .and_then(|entry| entry.split_once('"'))
+            .is_some_and(|(id, _)| id == name)
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn browser_model_status_accepts_expanded_catalog() {
+    let status = Arc::new(Mutex::new(String::new()));
+    for model in ["tiny.en", "large-v1", "large-v2", "large-v3-turbo", "medium-q5_0"] {
+        let event = format!("MODEL loading {model}\nREADY\n");
+        assert_eq!(read_worker_line(&mut event.as_bytes(), &status).unwrap().trim(), "READY");
+        assert_eq!(*status.lock().unwrap(), format!("{{\"state\":\"loading\",\"model\":\"{model}\"}}"));
+    }
+    assert!(!known_whisper_model("large-v3-turbo-fake"));
+}
 fn read_worker_line(from:&mut impl BufRead,status:&ModelStatus)->io::Result<String>{
     loop {
         let mut line=String::new();
@@ -94,7 +125,7 @@ fn read_worker_line(from:&mut impl BufRead,status:&ModelStatus)->io::Result<Stri
         let Some(event)=line.trim().strip_prefix("MODEL ") else{return Ok(line)};
         let Some((state,name))=event.split_once(' ') else{continue};
         if matches!(state,"loading"|"ready"|"error") &&
-            matches!(name,"tiny"|"base"|"small"|"medium"|"large-v3"|"small-q5_1"|"medium-q5_0"|"large-v3-q5_0"){
+            known_whisper_model(name){
             *status.lock().unwrap()=format!("{{\"state\":\"{state}\",\"model\":\"{name}\"}}");
             eprintln!("pilot: Whisper model {state}: {name}");
         }
@@ -360,6 +391,32 @@ struct PendingCount<'a>(&'a Outstanding);
 impl Drop for PendingCount<'_> {
     fn drop(&mut self) {self.0.fetch_sub(1,Ordering::AcqRel);}
 }
+// Distinct overlay streams must not consume radio sequence IDs or refresh
+// another language's expiry when Piper publishes the corresponding audio.
+fn publish_worker_event(pubsub:&Broadcast,data:&str,trace:bool)->bool {
+    if !data.contains(r#""event""#) {return false;}
+    let Ok(event)=serde_json::from_str::<serde_json::Value>(data) else{return false};
+    let (role,key)=match event["event"].as_str() {
+        Some("original")=>(0,"es"),
+        Some("translated")=>(1,"en"),
+        Some("audio")=>{
+            if verify_audio_marker(data) {
+                let seq=pubsub.last.lock().unwrap().push_audio(data,None,false);
+                if trace {eprintln!("speech-trace stage=published seq={seq} at_us={}",trace_us());}
+                pubsub.changed.notify_all();
+            }
+            return true;
+        }
+        _=>return false,
+    };
+    if let Some(text)=event[key].as_str().map(str::trim).filter(|s|!s.is_empty()) {
+        let text=text.chars().take(1500).collect::<String>();
+        pubsub.last.lock().unwrap().captions[role].push(text,Instant::now());
+        if trace {eprintln!("speech-trace stage=caption-published role={role} at_us={}",trace_us());}
+        pubsub.changed.notify_all();
+    }
+    true
+}
 fn publish(pubsub:&Broadcast,data:&str,trace:bool){
     if !verify_audio_marker(data){return;}
     let refresh=stream_part(data)!=Some(1);
@@ -377,6 +434,7 @@ fn worker(rx:mpsc::Receiver<PhraseJob>,count:Outstanding,pubsub:Broadcast,comman
     if let Some(dir)=split_dir { command.env("OBS_LAN_PIPER_CHUNKS_DIR",dir); }
     #[cfg(windows)]
     command.creation_flags(0x08000000); // CREATE_NO_WINDOW for the private pilot adapter.
+    if !split && !preview_enabled() { command.env("OBS_LAN_WORKER_EVENTS","1"); }
     let mut child=command.args(&commands[1..]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
     let mut to=child.stdin.take().unwrap();
     let mut from=BufReader::new(child.stdout.take().unwrap());
@@ -392,6 +450,19 @@ fn worker(rx:mpsc::Receiver<PhraseJob>,count:Outstanding,pubsub:Broadcast,comman
         ready_flag.store(true,Ordering::Release);
         let trace=env::var("OBS_LAN_PILOT_TRACE").as_deref()==Ok("1");
         let trace_fast=preview_enabled();
+        let (replies_tx,replies)=mpsc::sync_channel(1);
+        let feed=pubsub.clone();
+        let status=model_status.clone();
+        thread::Builder::new().name("speech-events".into()).spawn(move ||{
+            loop {
+                match read_worker_line(&mut from,&status) {
+                    Ok(data) if publish_worker_event(&feed,&data,trace)=>{},
+                    Ok(data)=>{if replies_tx.send(Ok(data)).is_err(){return;}},
+                    Err(error)=>{let _=replies_tx.send(Err(error));return;}
+                }
+            }
+        })?;
+        let reply=||replies.recv().map_err(|_|io::Error::other("speech worker disconnected"))?;
         let mut cached=None::<(Vec<i16>,(Vec<u8>,String),String)>;
         let mut decode=|phrase:&[i16],preview:bool|->io::Result<String>{
             let wav=wav_16k(phrase);
@@ -399,10 +470,10 @@ fn worker(rx:mpsc::Receiver<PhraseJob>,count:Outstanding,pubsub:Broadcast,comman
             let len=wav.len() as u32 | if split && preview {1<<31} else {0};
             to.write_all(&len.to_le_bytes())?;
             to.write_all(&wav)?;to.flush()?;
-            let mut data=read_worker_line(&mut from,&model_status)?;
+            let mut data=reply()?;
             if split && !preview && stream_part(&data)==Some(0) {
                 publish(&pubsub,&data,trace);
-                data=read_worker_line(&mut from,&model_status)?;
+                data=reply()?;
                 if stream_part(&data)!=Some(1) {data.clear();}
             }
             watchdog.set(DeadlineState::Idle);
@@ -554,8 +625,11 @@ fn handle(mut c:TcpStream,state:Broadcast,key:Option<Arc<str>>,model_status:Mode
     loop{let mut h=String::new();if reader.read_line(&mut h)?==0||h=="\r\n"{break;}}
     let mut cursor={
         let last=state.last.lock().unwrap();
-        if caption.is_some() && last.captions.as_ref().is_some_and(|(_,at)|at.elapsed()<Duration::from_secs(3)){
-            last.seq.saturating_sub(1)
+        if let Some((role,_))=caption {
+            let value=&last.captions[role];
+            if value.current.as_ref().is_some_and(|(_,at)|at.elapsed()<Duration::from_secs(3)){
+                value.seq.saturating_sub(1)
+            }else{value.seq}
         }else{last.seq}
     };
     drop(reader);
@@ -573,11 +647,14 @@ fn handle(mut c:TcpStream,state:Broadcast,key:Option<Arc<str>>,model_status:Mode
         }
         let next={
             let last=state.last.lock().unwrap();
-            if last.seq<=cursor{None}else if let Some((role,_))=caption {
-                let item=last.captions.as_ref().and_then(|(texts,at)|(at.elapsed()<CAPTION_LIFETIME).then(||
-                    (Arc::<str>::from(caption_payload(if role==0{&texts.0}else{&texts.1})),Some(*at))));
-                Some((last.seq,item))
-            }else{
+            if let Some((role,_))=caption {
+                let value=&last.captions[role];
+                if value.seq<=cursor {None}else{
+                    let item=value.current.as_ref().and_then(|(text,at)|(at.elapsed()<CAPTION_LIFETIME).then(||
+                        (Arc::<str>::from(caption_payload(text)),Some(*at))));
+                    Some((value.seq,item))
+                }
+            }else if last.seq<=cursor {None}else{
                 if last.audio.front().is_some_and(|(seq,_)|*seq>cursor.saturating_add(1)){
                     return Err(io::Error::other("radio client exceeded retained event window"));
                 }
@@ -608,7 +685,7 @@ fn handle(mut c:TcpStream,state:Broadcast,key:Option<Arc<str>>,model_status:Mode
         if let Some(at) = showing { deadline = deadline.min(at + CAPTION_LIFETIME); }
         let last = state.last.lock().unwrap();
         drop(state.changed.wait_timeout_while(last, deadline.saturating_duration_since(Instant::now()),
-                                              |value| value.seq <= cursor).unwrap());
+                                              |value| caption.map_or(value.seq,|(role,_)|value.captions[role].seq) <= cursor).unwrap());
     }
 }
 fn main()->io::Result<()>{
@@ -633,7 +710,7 @@ fn main()->io::Result<()>{
     let ingress=TcpListener::bind(("127.0.0.1",pcm_port))?;
     let http=TcpListener::bind(addr)?;
     let seq=SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
-    let state=Arc::new(Publication { last: Mutex::new(Last{seq,audio:std::collections::VecDeque::with_capacity(EVENT_HISTORY),captions:None}), changed: Condvar::new() });
+    let state=Arc::new(Publication { last: Mutex::new(Last{seq,audio:std::collections::VecDeque::with_capacity(EVENT_HISTORY),captions:Default::default()}), changed: Condvar::new() });
     let (tx,rx)=mpsc::sync_channel(2);
     let outstanding:Outstanding=Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let worker_count=outstanding.clone();
@@ -783,7 +860,7 @@ fn phrase_watchdog_can_disarm_then_unblock_the_exact_hung_worker() {
 
 #[test]
 fn radio_history_retains_both_parts_and_bounds_lag() {
-    let mut last=Last{seq:0,audio:Default::default(),captions:None};
+    let mut last=Last{seq:0,audio:Default::default(),captions:Default::default()};
     assert_eq!(last.push_audio("first",None,true),1);
     assert_eq!(last.push_audio("rest",None,false),2);
     assert_eq!(&*last.audio.front().unwrap().1,"first");

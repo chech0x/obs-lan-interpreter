@@ -21,7 +21,8 @@ inline Lines describe(bool ready, const QJsonObject &model, const QJsonObject &w
     if (ready && model.value("state").toString()!="loading" &&
         !model.value("active").toString().isEmpty()) {
         if (backend=="metal" || backend=="cuda") {
-            acceleration.text=QStringLiteral("Aceleración gráfica activa");
+            acceleration.text=backend=="cuda" ? QStringLiteral("GPU activa: NVIDIA CUDA")
+                                               : QStringLiteral("GPU activa: Metal");
             acceleration.help= backend=="metal" ? QStringLiteral("El modelo de voz usa la GPU mediante Metal.")
                                               : QStringLiteral("El modelo de voz usa la GPU mediante CUDA.");
             acceleration.color=good;

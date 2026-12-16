@@ -25,8 +25,14 @@ extern char **environ;
 #endif
 #include <obs-module.h>
 #include <util/platform.h>
+#ifdef __APPLE__
+#include <util/threading.h>
+#endif
 #include <time.h>
 #include "capture.h"
+#if defined(__APPLE__) || defined(OBS_LAN_BUNDLED_COMPANION)
+#include "whisper-catalog.h"
+#endif
 #include <stdatomic.h>
 #include <string.h>
 #include <stdio.h>
@@ -51,6 +57,14 @@ struct capture_state {
     const char *native_status;
     bool native_argos;
     const char *native_argos_status;
+#endif
+#ifdef _WIN32
+    HANDLE pcm_wake;
+#elif defined(__APPLE__)
+    os_sem_t *pcm_wake;
+#endif
+#if defined(_WIN32) || defined(__APPLE__)
+    atomic_bool pcm_posted;
 #endif
     obs_source_t *source;
     float status_elapsed;
@@ -139,6 +153,31 @@ static bool pilot_take(struct capture_state *q, struct lan_block *out) {
     atomic_store_explicit(&q->read_pos, r + 1, memory_order_release);
     return true;
 }
+#if defined(_WIN32) || defined(__APPLE__)
+static bool pilot_post_pcm(struct capture_state *q) {
+#ifdef _WIN32
+    return ReleaseSemaphore(q->pcm_wake, 1, NULL) != 0;
+#else
+    return os_sem_post(q->pcm_wake) == 0;
+#endif
+}
+/* One wake token is enough while the queue is draining. The mixer only posts;
+ * it never waits. After consuming the token, the sender rechecks the ring. */
+static void pilot_notify_pcm(struct capture_state *q) {
+    if (q->pcm_wake && !atomic_exchange_explicit(&q->pcm_posted, true, memory_order_acq_rel)) {
+        if (!pilot_post_pcm(q))
+            atomic_store_explicit(&q->pcm_posted, false, memory_order_release);
+    }
+}
+static void pilot_wait_pcm(struct capture_state *q) {
+#ifdef _WIN32
+    if (WaitForSingleObject(q->pcm_wake, INFINITE) == WAIT_OBJECT_0)
+#else
+    if (os_sem_wait(q->pcm_wake) == 0)
+#endif
+        atomic_exchange_explicit(&q->pcm_posted, false, memory_order_acq_rel);
+}
+#endif
 #ifdef _WIN32
 static int connect_guarded(SOCKET s, const struct sockaddr_in *address) {
     u_long mode = 1;
@@ -151,10 +190,7 @@ static int connect_guarded(SOCKET s, const struct sockaddr_in *address) {
         int err=0, count=sizeof(err);
         if (getsockopt(s,SOL_SOCKET,SO_ERROR,(char *)&err,&count)!=0 || err) return -1;
     }
-    mode=0;
-    if (ioctlsocket(s,FIONBIO,&mode)!=0) return -1;
-    DWORD timeout=120;
-    return setsockopt(s,SOL_SOCKET,SO_SNDTIMEO,(const char *)&timeout,sizeof(timeout));
+    return 0; /* Keep the socket nonblocking when the connection succeeds. */
 }
 static unsigned __stdcall pilot_sender(void *opaque) {
     struct capture_state *q=opaque;
@@ -179,7 +215,7 @@ static unsigned __stdcall pilot_sender(void *opaque) {
             continue;
         }
         while(WaitForSingleObject(q->pilot_stop,0)==WAIT_TIMEOUT) {
-            if(!pending && !pilot_take(q,&buffer)){WaitForSingleObject(q->pilot_stop,8);continue;}
+            if(!pending && !pilot_take(q,&buffer)){pilot_wait_pcm(q);continue;}
             if(pcm_socket_finished(s)){pending=true;break;}
             pending=false;
             for(uint32_t i=0;i<buffer.frames;i++){
@@ -189,10 +225,16 @@ static unsigned __stdcall pilot_sender(void *opaque) {
             }
             const char *data=(const char *)mono;
             int left=(int)(buffer.frames*sizeof(float));
+            const uint64_t deadline=os_gettime_ns()+120000000;
             while(left>0){
                 int n=send(s,data,left,0);
-                if(n<=0){left=-1;break;}
-                data+=n;left-=n;
+                if(n>0){data+=n;left-=n;continue;}
+                const uint64_t now=os_gettime_ns();
+                if(n!=SOCKET_ERROR || WSAGetLastError()!=WSAEWOULDBLOCK || now>=deadline ||
+                   WaitForSingleObject(q->pilot_stop,0)!=WAIT_TIMEOUT){left=-1;break;}
+                fd_set ready; FD_ZERO(&ready); FD_SET(s,&ready);
+                struct timeval wait={0,(long)((deadline-now+999)/1000)};
+                if(select(0,NULL,&ready,NULL,&wait)!=1){left=-1;break;}
             }
             if(left<0)break;
         }
@@ -244,7 +286,7 @@ static void *pilot_sender_macos(void *opaque) {
         }
         bool ok = true;
         while (ok && !atomic_load_explicit(&q->pilot_stop, memory_order_relaxed)) {
-            if (!pilot_take(q, &buffer)) { usleep(8000); continue; }
+            if (!pilot_take(q, &buffer)) { pilot_wait_pcm(q); continue; }
             for (uint32_t i = 0; i < buffer.frames; i++) {
                 float sample = 0;
                 for (uint32_t ch = 0; ch < buffer.channels; ch++) sample += buffer.pcm[ch][i];
@@ -252,13 +294,16 @@ static void *pilot_sender_macos(void *opaque) {
             }
             const char *data = (const char *)mono;
             size_t left = buffer.frames * sizeof(float);
+            const uint64_t deadline = os_gettime_ns() + 120000000;
             while (left) {
-                struct pollfd f = {fd, POLLOUT, 0};
-                if (atomic_load_explicit(&q->pilot_stop, memory_order_relaxed) ||
-                    poll(&f, 1, 100) != 1 || !(f.revents & POLLOUT)) { ok = false; break; }
                 ssize_t n = send(fd, data, left, 0);
-                if (n <= 0) { ok = false; break; }
-                data += n; left -= (size_t)n;
+                if (n > 0) { data += n; left -= (size_t)n; continue; }
+                const uint64_t now = os_gettime_ns();
+                if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK) || now >= deadline ||
+                    atomic_load_explicit(&q->pilot_stop, memory_order_relaxed)) { ok = false; break; }
+                struct pollfd f = {fd, POLLOUT, 0};
+                if (poll(&f, 1, (int)((deadline-now+999999)/1000000)) != 1 ||
+                    !(f.revents & POLLOUT)) { ok = false; break; }
             }
         }
         close(fd);
@@ -291,7 +336,7 @@ static void capture_defaults(obs_data_t *settings) {
     obs_data_set_default_string(settings, "fixed_lan_access", "radio-overlays");
 #if defined(__APPLE__) || defined(OBS_LAN_BUNDLED_COMPANION)
     obs_data_set_default_string(settings, "translation_engine", "whisper");
-#if defined(__APPLE__) && defined(OBS_LAN_BUNDLED_COMPANION)
+#if defined(OBS_LAN_BUNDLED_COMPANION)
     obs_data_set_default_bool(settings, "experimental_silero", false);
     obs_data_set_default_bool(settings, "experimental_smart_turn", false);
 #endif
@@ -315,7 +360,7 @@ static void capture_update(void *opaque, obs_data_t *settings) {
 #if defined(__APPLE__) || defined(OBS_LAN_BUNDLED_COMPANION)
     obs_data_set_int(data, "model_retry", obs_data_get_int(settings, "model_retry"));
 #endif
-#if defined(__APPLE__) && defined(OBS_LAN_BUNDLED_COMPANION)
+#if defined(OBS_LAN_BUNDLED_COMPANION)
     obs_data_set_bool(data, "experimental_silero", obs_data_get_bool(settings, "experimental_silero"));
     obs_data_set_bool(data, "experimental_smart_turn", obs_data_get_bool(settings, "experimental_smart_turn"));
 #endif
@@ -403,7 +448,8 @@ static bool retry_model(obs_properties_t *props, obs_property_t *button, void *o
 }
 #endif
 #if defined(_WIN32) || defined(__APPLE__)
-static bool caption_url(const char *mode,const char *suffix,char *out,size_t capacity){
+#include "caption-links.h"
+static bool caption_url(const char *mode,const char *suffix,bool mdns,char *out,size_t capacity){
     const char *settings=pilot_setting_path("OBS_LAN_PILOT_SETTINGS");
     if(!settings||!*settings)return false;
     char path[8192];
@@ -411,15 +457,11 @@ static bool caption_url(const char *mode,const char *suffix,char *out,size_t cap
     if(n<0||n>=(int)sizeof path)return false;
     obs_data_t *data=obs_data_create_from_json_file(path);
     if(!data)return false;
-    const char *origin=obs_data_get_string(data,"origin");
+    const char *origin=obs_data_get_string(data,mdns?"mdns_origin":"origin");
     const char *query=obs_data_get_string(data,"query");
-    const char *host=!strncmp(origin,"http://",7)?origin+7:NULL;
-    bool valid=host&&*host&&strspn(host,"0123456789.:")==strlen(host)&&strchr(host,':')&&
-        !strncmp(query,"key=",4)&&strlen(query)==36&&strspn(query+4,"0123456789abcdef")==32;
-    bool fixed=!strcmp(mode,"radio-overlays")||(!strcmp(mode,"overlays")&&strcmp(suffix,"/"));
-    n=valid?snprintf(out,capacity,"%s%s%s%s",origin,suffix,fixed?"":"?",fixed?"":query):-1;
+    bool ok=caption_link_format(mode,suffix,mdns,origin,query,out,capacity);
     obs_data_release(data);
-    return n>=0&&(size_t)n<capacity;
+    return ok;
 }
 
 static bool put_caption_clipboard(const char *value){
@@ -466,29 +508,35 @@ static bool copy_caption_link(obs_properties_t *props,obs_property_t *button,voi
     struct capture_state *q=opaque;
     if(!q)return false;
     const char *name=obs_property_name(button);
-    const char *suffix=!strcmp(name,"copy_original_caption")?"/captions/original":
-        !strcmp(name,"copy_translated_caption")?"/captions/translated":"/";
-    obs_data_t *settings=obs_source_get_settings(q->source);
-    char url[512];
-    const bool ok=caption_url(obs_data_get_string(settings,"fixed_lan_access"),suffix,url,sizeof url)&&put_caption_clipboard(url);
-    obs_data_release(settings);
-    if(ok)obs_property_set_description(button,"Copiado");
-    return ok;
+    for(size_t i=0;i<sizeof caption_links/sizeof *caption_links;++i){
+        const struct caption_link_row *row=&caption_links[i];
+        if(strcmp(name,row->button))continue;
+        obs_data_t *settings=obs_source_get_settings(q->source);
+        char url[512];
+        const bool ok=caption_url(obs_data_get_string(settings,"fixed_lan_access"),row->suffix,
+                                  row->mdns,url,sizeof url)&&put_caption_clipboard(url);
+        obs_data_release(settings);
+        if(ok)obs_property_set_description(button,"Copiado");
+        return ok;
+    }
+    return false;
 }
 
 static bool caption_link_rows(obs_properties_t *p,obs_property_t *unused,obs_data_t *settings){
     (void)unused;
     const char *mode=obs_data_get_string(settings,"fixed_lan_access");
-    const char *ids[]={"original_caption_url","translated_caption_url","fixed_listener_url"};
-    const char *suffixes[]={"/captions/original","/captions/translated","/"};
-    const char *names[]={"Original","Traducido","Radio"};
-    for(size_t i=0;i<3;++i){
-        obs_property_t *prop=obs_properties_get(p,ids[i]);
-        if(!prop)continue;
+    for(size_t i=0;i<sizeof caption_links/sizeof *caption_links;++i){
+        const struct caption_link_row *row=&caption_links[i];
+        obs_property_t *prop=obs_properties_get(p,row->id);
+        obs_property_t *button=obs_properties_get(p,row->button);
+        if(!prop||!button)continue;
         char url[512], display[600];
-        if(caption_url(mode,suffixes[i],url,sizeof url))snprintf(display,sizeof display,"%s: %s",names[i],url);
-        else snprintf(display,sizeof display,"%s: inicia la radio y vuelve a abrir el filtro",names[i]);
+        const bool available=caption_url(mode,row->suffix,row->mdns,url,sizeof url);
+        if(available)snprintf(display,sizeof display,"%s: %s",row->label,url);
+        else snprintf(display,sizeof display,"%s: %s",row->label,row->mdns?
+            "nombre local no disponible; puedes usar la IP":"inicia la radio y vuelve a abrir el filtro");
         obs_property_set_description(prop,display);
+        obs_property_set_enabled(button,available);
     }
     return true;
 }
@@ -506,12 +554,12 @@ static obs_properties_t *capture_properties(void *opaque) {
     obs_property_t *warn=obs_properties_add_text(p,"caption_access_warning",
         "Sin clave, cualquiera en la misma red puede acceder a los contenidos habilitados. Usa una red de confianza.",OBS_TEXT_INFO);
     obs_property_text_set_info_type(warn,OBS_TEXT_INFO_WARNING);
-    obs_properties_add_text(p,"original_caption_url","Original: esperando radio",OBS_TEXT_INFO);
-    obs_properties_add_button(p,"copy_original_caption","Copiar URL del original",copy_caption_link);
-    obs_properties_add_text(p,"translated_caption_url","Traducido: esperando radio",OBS_TEXT_INFO);
-    obs_properties_add_button(p,"copy_translated_caption","Copiar URL del traducido",copy_caption_link);
-    obs_properties_add_text(p,"fixed_listener_url","Radio: esperando radio",OBS_TEXT_INFO);
-    obs_properties_add_button(p,"copy_radio_listener","Copiar URL de la radio",copy_caption_link);
+    for(size_t i=0;i<sizeof caption_links/sizeof *caption_links;++i){
+        const struct caption_link_row *row=&caption_links[i];
+        obs_properties_add_text(p,row->id,row->label,OBS_TEXT_INFO);
+        obs_property_t *button=obs_properties_add_button(p,row->button,row->copy_label,copy_caption_link);
+        obs_property_set_enabled(button,false);
+    }
     struct capture_state *caption_state=opaque;
     if(caption_state){
         obs_data_t *saved=obs_source_get_settings(caption_state->source);
@@ -540,17 +588,16 @@ static obs_properties_t *capture_properties(void *opaque) {
     obs_property_set_long_description(keywords, "Ejemplo: ENFA, familia, Gracias al Se\xC3\xB1or. Son pistas, no sustituciones.");
     obs_property_t *model = obs_properties_add_list(p, "whisper_model", "Modelo de Whisper",
         OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
-#if defined(_WIN32) && !defined(OBS_LAN_BUNDLED_COMPANION)
-    obs_property_list_add_string(model, "Tiny", "tiny");
-#endif
-    obs_property_list_add_string(model, "Base", "base");
 #if defined(__APPLE__) || defined(OBS_LAN_BUNDLED_COMPANION)
-    obs_property_list_add_string(model, "Small Q5 (190 MB)", "small-q5_1");
-    obs_property_list_add_string(model, "Small (488 MB)", "small");
-    obs_property_list_add_string(model, "Medium Q5 (539 MB; experimental)", "medium-q5_0");
-    obs_property_list_add_string(model, "Large v3 Q5 (1.08 GB; alto uso de memoria)", "large-v3-q5_0");
-    obs_property_set_long_description(model, "Las nuevas selecciones se descargan en segundo plano si faltan.");
+    for (size_t i = 0; i < LAN_WHISPER_MODEL_COUNT; ++i)
+        obs_property_list_add_string(model, lan_whisper_models[i].choice, lan_whisper_models[i].id);
+    obs_property_set_long_description(model, "Descarga en segundo plano solo si falta el modelo. Originales, solo ingles y cuantizados.");
+    obs_properties_add_text(p, "whisper_model_compatibility",
+        "Turbo: usa Argos preparado con origen Espanol o usa origen Ingles. Los modelos .en requieren origen Ingles.",
+        OBS_TEXT_INFO);
 #elif defined(_WIN32)
+    obs_property_list_add_string(model, "Tiny", "tiny");
+    obs_property_list_add_string(model, "Base", "base");
     obs_property_list_add_string(model, "Small (recomendado)", "small");
     obs_property_list_add_string(model, "Medium", "medium");
     obs_property_list_add_string(model, "Large v3", "large-v3");
@@ -576,7 +623,6 @@ static obs_properties_t *capture_properties(void *opaque) {
 #if defined(OBS_LAN_BUNDLED_COMPANION)
     if (uses_native_pilot()) {
         obs_properties_add_text(p, "native_radio_info", lan_native_status(), OBS_TEXT_INFO);
-#if defined(__APPLE__)
         char *silero = obs_module_file("native-runtime/filters/silero-vad.onnx");
         if (silero && os_file_exists(silero)) {
             obs_property_t *filter = obs_properties_add_bool(p, "experimental_silero", "Silero (experimental)");
@@ -589,7 +635,6 @@ static obs_properties_t *capture_properties(void *opaque) {
             obs_property_set_long_description(turn,"Prueba cortes tempranos. Si no hay un resultado a tiempo, mantiene el respaldo de 600 ms. No cambia el audio original.");
         }
         bfree(smart);
-#endif
 #ifdef OBS_LAN_THIN_COMPANION
         obs_property_t *runtime_retry = obs_properties_add_button(
             p, "retry_runtime", "Reintentar preparar el motor local", native_runtime_retry_button);
@@ -663,6 +708,9 @@ static void *capture_create(obs_data_t *config, obs_source_t *source) {
     struct capture_state *state = bzalloc(sizeof(*state));
     atomic_init(&state->write_pos, 0);
     atomic_init(&state->read_pos, 0);
+#if defined(_WIN32) || defined(__APPLE__)
+    atomic_init(&state->pcm_posted, false);
+#endif
     state->source = source;
     state->channels = channels;
     state->rate = config_audio.samples_per_sec;
@@ -680,7 +728,8 @@ static void *capture_create(obs_data_t *config, obs_source_t *source) {
 #endif
     if (available && state->rate==48000) {
         state->pilot_stop=CreateEventW(NULL,TRUE,FALSE,NULL);
-        if (state->pilot_stop)
+        state->pcm_wake=CreateSemaphoreW(NULL,0,2,NULL);
+        if (state->pilot_stop && state->pcm_wake)
             state->pilot_thread=(HANDLE)_beginthreadex(NULL,0,pilot_sender,state,0,NULL);
     }
 #elif defined(__APPLE__)
@@ -691,7 +740,7 @@ static void *capture_create(obs_data_t *config, obs_source_t *source) {
     if (uses_native_pilot() && state->rate == 48000 && !getenv("OBS_LAN_NATIVE_CAPTURE_ONLY"))
         available = start_native_pilot();
 #endif
-    if (available && state->rate == 48000) {
+    if (available && state->rate == 48000 && os_sem_init(&state->pcm_wake, 0) == 0) {
         state->pilot_started = pthread_create(&state->pilot_thread, NULL, pilot_sender_macos, state) == 0;
     }
 #endif
@@ -702,20 +751,28 @@ static void capture_destroy(void *opaque) {
     struct capture_state *state=opaque;
 #ifdef _WIN32
     if(state->pilot_stop)SetEvent(state->pilot_stop);
+    if(state->pilot_thread)pilot_post_pcm(state);
     if(state->pilot_thread){WaitForSingleObject(state->pilot_thread,INFINITE);CloseHandle(state->pilot_thread);}
     if(state->pilot_stop)CloseHandle(state->pilot_stop);
 #elif defined(__APPLE__)
     if (state->pilot_started) {
         atomic_store_explicit(&state->pilot_stop, true, memory_order_relaxed);
+        pilot_post_pcm(state);
         pthread_join(state->pilot_thread, NULL);
     }
+#endif
+#ifdef _WIN32
+    if (state->pcm_wake) CloseHandle(state->pcm_wake);
+#elif defined(__APPLE__)
+    if (state->pcm_wake) os_sem_destroy(state->pcm_wake);
 #endif
     bfree(state);
 }
 static struct obs_audio_data *capture_audio(void *state, struct obs_audio_data *audio) {
     struct capture_state *q = state;
     if (!audio) return NULL;
-    for (uint32_t offset = 0; offset < audio->frames;) {
+    uint32_t offset = 0;
+    for (; offset < audio->frames;) {
         unsigned w = atomic_load_explicit(&q->write_pos, memory_order_relaxed);
         unsigned r = atomic_load_explicit(&q->read_pos, memory_order_acquire);
         if (w - r >= LAN_CAPTURE_SLOTS) break;
@@ -738,6 +795,9 @@ static struct obs_audio_data *capture_audio(void *state, struct obs_audio_data *
         atomic_store_explicit(&q->write_pos, w + 1, memory_order_release);
         offset += frames;
     }
+#if defined(_WIN32) || defined(__APPLE__)
+    if (offset) pilot_notify_pcm(q);
+#endif
     return audio;
 }
 static struct obs_source_info capture_filter = {

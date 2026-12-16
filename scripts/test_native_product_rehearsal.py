@@ -8,6 +8,18 @@ WORKFLOW = ROOT / ".github/workflows/native-product-rehearsal.yml"
 
 
 class HostedRehearsal(unittest.TestCase):
+    def test_release_rehearsal_runs_existing_regressions(self):
+        text = WORKFLOW.read_text(encoding="utf8")
+        native = text.split("\n  native:\n", 1)[1].split("\n  publish:\n", 1)[0]
+        for command in ("node pilot/test-caption-browser.cjs",
+                        "python -B pilot/test_settings_contract.py",
+                        "python -B pilot/test_mac_translation.py"):
+            self.assertRegex(native, rf"(?m)^\s+run: {re.escape(command)}$")
+        windows = native.split("      - name: Exercise native Windows product ZIP", 1)[1]
+        windows = windows.split("\n      - name:", 1)[0]
+        for filename in ("test_windows_product_sse.py", "test_silero_gate.py", "test_speech_gate.py"):
+            self.assertRegex(windows, rf"(?m)^\s+python -B pilot/{re.escape(filename)}\n\s+if \(\$LASTEXITCODE -ne 0\) {{ exit \$LASTEXITCODE }}")
+
     def test_only_tag_push_can_stage_upload_or_publish(self):
         text = WORKFLOW.read_text(encoding="utf8")
         triggers = text.split("on:\n",1)[1].split("\npermissions:",1)[0]
@@ -43,10 +55,15 @@ class HostedRehearsal(unittest.TestCase):
                                  ("macos-x86_64","macos-26-intel")):
             self.assertIn(f"- platform: {platform}\n            runner: {runner}",text)
             self.assertIn(f"if: matrix.platform == '{platform}'",text)
-        for recipe in ("scripts/fetch_obs.py windows-x64","rehearse-windows.ps1",
-                       "-FullProduct","pilot/check-native-ci.sh","pilot/check-intel-ci.sh",
+        for recipe in ("obs/build-windows-product.ps1","obs/setup-windows-cuda-toolkit.ps1",
+                       "pilot/check-native-ci.sh","pilot/check-intel-ci.sh",
                        "OBS_LAN_CI_NATIVE_THIN_ARGOS: '1'","OBS_LAN_CI_THIN_SOURCE_RECEIPT: '1'"):
             self.assertIn(recipe,text)
+        windows = (ROOT / "obs/build-windows-product.ps1").read_text(encoding="utf8")
+        for step in ("scripts/fetch_obs.py windows-x64", "pilot/build-windows-whisper-cuda.ps1",
+                     "rehearse-windows.ps1", "-CudaExtensionDir", "-FullProduct"):
+            self.assertIn(step, windows)
+        self.assertNotIn("rehearse-windows.ps1", text)
         self.assertNotRegex(text,r"continue-on-error|-PackageVersion|--fixture|sign-macos\.sh")
 
 if __name__ == "__main__":

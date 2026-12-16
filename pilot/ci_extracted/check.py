@@ -36,6 +36,26 @@ def port():
         return listener.getsockname()[1]
 
 
+def fixture_ports(mode, state, scratch):
+    """Carry the cold HTTP choice into warm without changing production state."""
+    saved = scratch / "cold-http-port"
+    if mode == "thin-warm":
+        http = int(saved.read_text(encoding="ascii"))
+        persisted = json.loads((state / "http-port.json").read_text(encoding="utf-8"))
+        if persisted != {"port": http} or not listen_closed(http):
+            raise ValueError("Warm fixture HTTP port changed or remains occupied")
+    else:
+        http = port()
+        while http in (8765, 8766):
+            http = port()
+        if mode == "thin-cold":
+            saved.write_text(str(http), encoding="ascii")
+    pcm = port()
+    while pcm == http or pcm in (8765, 8766):
+        pcm = port()
+    return http, pcm
+
+
 def gone(pid):
     try:
         os.kill(pid, 0)
@@ -127,6 +147,8 @@ def exercise(exe, pkg_plugin, scratch, voice, weights, *, mode="bundled", argos=
     previous = set(state.glob("native.*"))
     controls = scratch / ("controls-" + mode)
     controls.mkdir(mode=0o700)
+    if mode == "thin-warm":
+        (controls / "enable-late").touch()
     pcm_path = controls / "audio.f32"
     with wave.open(str(source.parent / "fixtures/synthetic-es.wav"), "rb") as fixture:
         assert fixture.getsampwidth() == 2 and fixture.getnchannels() == 1
@@ -136,12 +158,11 @@ def exercise(exe, pkg_plugin, scratch, voice, weights, *, mode="bundled", argos=
     frames = np.interp(np.arange(round(len(source_pcm) * 48000 / rate)) * rate / 48000,
                        np.arange(len(source_pcm)), source_pcm) / 32768.0
     np.pad(frames, (28800, 144000)).astype("<f4").tofile(pcm_path)
-    http, pcm = port(), port()
-    while http == pcm:
-        pcm = port()
+    http, pcm = fixture_ports(mode, state, scratch)
     env = {k:v for k,v in os.environ.items() if not k.startswith("OBS_LAN_")}
     env.update(HOME=str(root), ONLY_CI_EXTRACTED_INTERPRETER="1", ONLY_CI_HTTP=str(http),
-               OBS_LAN_PILOT_PCM_PORT=str(pcm), OBS_LAN_FIXTURE_MODEL="base")
+               OBS_LAN_PILOT_PCM_PORT=str(pcm), OBS_LAN_FIXTURE_MODEL="base",
+               OBS_LAN_MAC_WHISPER_BACKEND="cpu")
     if mode != "thin-cold":
         for key in ("http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
             env[key] = "http://127.0.0.1:1"
@@ -302,15 +323,24 @@ def exercise(exe, pkg_plugin, scratch, voice, weights, *, mode="bundled", argos=
                 check_packet(2, engine="argos" if argos else "whisper")
                 report = require_feeder_shutdown(owner, fixture_log, mode)
                 assert "0 mismatched block(s)" in report and "OBS original verified:" in report
+                if mode == "thin-warm":
+                    assert "OBS fixture: enabled filter after 14 seconds" in report
                 if argos:
                     assert "OBS settings selected Argos ES to EN" in report
                 for name in ("ready", "qr.png", "qr-public.png", "listen-url", "settings.json.captions"):
                     assert not (run/name).exists(), name
                 assert json.loads((run/"radio.json").read_text())["state"] == "stopped"
+                if mode.startswith("thin-"):
+                    assert json.loads((state/"http-port.json").read_text(encoding="utf-8")) == {"port": http}
                 pids = [int((run/f"{kind}-{n}").read_text()) for kind in ("radio","worker") for n in (1,2)]
                 until("Owned radio or speech process survived OBS closure", lambda: all(map(gone,pids)), seconds=10)
                 until("Listener survived OBS closure", lambda: listen_closed(http) and listen_closed(pcm), seconds=5)
                 assert not (run/"radio-3").exists()
+                if mode == "thin-warm" and argos:
+                    subprocess.run([sys.executable, "-B", str(source / "stream_check.py"),
+                                    "--runtime", str(resources / "native-runtime"), "--python", str(python),
+                                    "--cache", str(state), "--output", str(state / "stream-tiny-ci"),
+                                    "--expect-backend", "cpu"], check=True, timeout=700)
                 print("Same keyed and keyless QR/address, overlays available, model control authenticated, original PCM intact, all owned children exited.", flush=True)
             except Exception:
                 for path in (fixture_log, *state.glob("native.*/native.log"),

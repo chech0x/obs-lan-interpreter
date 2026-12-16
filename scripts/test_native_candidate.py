@@ -1,6 +1,8 @@
 import io
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tarfile
 from tempfile import TemporaryDirectory
 import unittest
@@ -66,6 +68,39 @@ class NativeGate(unittest.TestCase):
 
 
 class StagePair(unittest.TestCase):
+    def test_rejects_even_rechecksummed_package_if_it_was_not_exercised(self):
+        from stage_native_pair import stage
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            pkg, src = self.pair(root)
+            proof = pkg.with_name(pkg.name + ".tested.json")
+            proof.write_text(json.dumps({"platform": "macos-arm64", "package_sha256": gate.sha256(pkg),
+                                         "check": "runtime-e2e"}), encoding="utf-8")
+            pkg.write_bytes(b"xar!replacement prepared after tests")
+            pkg.with_name(pkg.name + ".sha256").write_text(f"{gate.sha256(pkg)}  {pkg.name}\n", encoding="ascii")
+            with self.assertRaisesRegex(gate.ReleaseError, "runtime evidence"):
+                stage(pkg, src, root/"out", "macos-arm64", TAG, COMMIT, RUN)
+            self.assertFalse((root/"out").exists())
+
+    def test_runtime_evidence_is_only_written_for_successful_unchanged_archive(self):
+        from record_runtime_evidence import evidence_path, record, verify_runtime_evidence
+        with TemporaryDirectory() as folder:
+            pkg, _ = self.pair(Path(folder))
+            proof = evidence_path(pkg)
+            proof.unlink()
+            with self.assertRaises(subprocess.CalledProcessError):
+                record(pkg, "macos-arm64", [sys.executable, "-c", "raise SystemExit(2)"])
+            self.assertFalse(proof.exists())
+            with self.assertRaisesRegex(gate.ReleaseError, "changed"):
+                record(pkg, "macos-arm64", [sys.executable, "-c",
+                    "from pathlib import Path; import sys; Path(sys.argv[1]).write_bytes(b'xar!changed')",
+                    str(pkg)])
+            self.assertFalse(proof.exists())
+            record(pkg, "macos-arm64", [sys.executable, "-c",
+                "from pathlib import Path; import sys; assert Path(sys.argv[1]).read_bytes() == b'xar!changed'",
+                str(pkg)])
+            verify_runtime_evidence(pkg, "macos-arm64", gate.sha256(pkg))
+
     def pair(self, root, *, scope="Native release candidate " + TAG):
         pkg = root / "tested.pkg"
         src = root / "tested-source.tar.gz"
@@ -79,6 +114,9 @@ class StagePair(unittest.TestCase):
             archive.addfile(member, io.BytesIO(blob))
         for p in (pkg, src):
             p.with_name(p.name+".sha256").write_text(f"{gate.sha256(p)}  {p.name}\n", encoding="ascii")
+        pkg.with_name(pkg.name + ".tested.json").write_text(
+            json.dumps({"platform": "macos-arm64", "package_sha256": gate.sha256(pkg),
+                        "check": "runtime-e2e"}), encoding="utf-8")
         return pkg, src
 
     def test_only_tested_bytes_are_staged_with_new_public_names(self):

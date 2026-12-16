@@ -103,6 +103,10 @@ int main(int argc,char **argv){
     if (model_override) obs_data_set_string(defaults,"whisper_model",model_override);
     const char *engine_override=getenv("OBS_LAN_FIXTURE_ENGINE");
     if (engine_override) obs_data_set_string(defaults,"translation_engine",engine_override);
+    if (getenv("OBS_LAN_FIXTURE_SPEECH_GATES")) {
+        obs_data_set_bool(defaults,"experimental_silero",true);
+        obs_data_set_bool(defaults,"experimental_smart_turn",true);
+    }
 #if defined(_WIN32) && defined(OBS_LAN_FIXTURE_STAGED_FEED)
     if (getenv("OBS_LAN_FIXTURE_REQUIRE_KEY"))
         obs_data_set_string(defaults, "fixed_lan_access", "key");
@@ -146,9 +150,29 @@ int main(int argc,char **argv){
         obs_data_set_string(config,"keywords","ENFA, familia");
         obs_source_update(filter,config);obs_data_release(config);
     }
+#ifdef OBS_LAN_FIXTURE_STAGED_FEED
+    const bool enable_late = fixture_marker(argv[4], "enable-late");
+#elif defined(_WIN32)
+    const bool enable_late = getenv("OBS_LAN_FIXTURE_ENABLE_LATE") != NULL;
+#else
+    const bool enable_late = false;
+#endif
+    if (enable_late) obs_source_set_enabled(filter, false);
     obs_source_filter_add(src,filter);obs_source_add_audio_capture_callback(src,verify,NULL);
     uint64_t nframes=0;
     unsigned differences=0;
+    if (enable_late) {
+        float quiet[480] = {0};
+        uint64_t start = os_gettime_ns();
+        for (unsigned block = 0; block < 1400; ++block) {
+            uint64_t at = start + (uint64_t)block * 10000000ull;
+            output_frames(src,quiet,480,at,&nframes,&differences);
+            os_sleepto_ns(at + 10000000ull);
+        }
+        obs_source_set_enabled(filter, true);
+        puts("OBS fixture: enabled filter after 14 seconds");
+        fflush(stdout);
+    }
     unsigned repeats = 1;
 #ifdef OBS_LAN_FIXTURE_STAGED_FEED
     repeats = 2;

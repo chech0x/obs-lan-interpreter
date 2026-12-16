@@ -143,12 +143,7 @@ if [[ -n "$native_payload" || "$thin_pkg" == 1 ]]; then
     else
         ditto "$native_payload" "$native"
     fi
-    mkdir -p "$native/scripts"
-    if [[ "$arch" == arm64 ]]; then
-        mkdir -p "$native/smart-turn"
-        cp pilot/smart-turn/{score_pipe.py,whisper_features_upstream.py,LICENSE,LICENSE.pipecat-features,LICENSE.apache-2.0,smart-turn-v3.2-cpu.onnx} "$native/smart-turn/"
-    fi
-    cp pilot/{worker_macos.py,worker.py,transcript_recording.py,settings_contract.py,speech_gate.py,silero_gate.py,mac_assets.py,mac_translation.py,mac_argos.py,argos_assets.py,mac_model_state.py,supervise_macos.py,native_voice.py,native_argos.py,argos_overlay.py,wav_packet.py,MACOS-NOTICES.md} "$native/scripts/"
+    python3 -B pilot/feature_resources.py "macos-$arch" "$native"
     lipo "$native/pilot" -verify_arch "$arch"
     if [[ "$thin_pkg" != 1 ]]; then
     [[ -x "$native/python/bin/python3.12" ]]
@@ -288,6 +283,7 @@ fi
 pkg_args=(--distribution "$work/distribution.xml" --package-path "$work/components")
 if [[ -n "${APPLE_INSTALLER_IDENTITY:-}" ]]; then pkg_args+=(--sign "$APPLE_INSTALLER_IDENTITY"); fi
 productbuild "${pkg_args[@]}" "$out"
+package_digest_before_extract="$(shasum -a 256 "$out" | cut -d ' ' -f 1)"
 pkgutil --expand-full "$out" "$work/expanded"
 if [[ "$native_pkg_smoke" == 1 ]]; then
     extracted="$(python3 -B pilot/verify_native_pkg.py "$work/expanded" "$marketing_version" "$thin_pkg" "$arch")"
@@ -319,7 +315,9 @@ if [[ "$native_pkg_smoke" == 1 ]]; then
         clang -std=c11 -arch "$arch" -O2 -DOBS_LAN_FIXTURE_STAGED_FEED=1 "${includes[@]}" \
             pilot/feed-obs.c "$libobs" "-Wl,-rpath,$frameworks" -o "$work/extracted-feed"
         mkdir "$work/e2e"
-        "$driver" -E -s -B pilot/ci_extracted/check.py \
+        [[ "$(shasum -a 256 "$out" | cut -d ' ' -f 1)" == "$package_digest_before_extract" ]]
+        "$driver" -E -s -B scripts/record_runtime_evidence.py "$out" "macos-$arch" \
+            "$driver" -E -s -B pilot/ci_extracted/check.py \
             "$work/extracted-feed" "$extracted" "$work/e2e" \
             "$OBS_LAN_CI_NATIVE_VOICE_CACHE" "$OBS_LAN_CI_NATIVE_BASE_WEIGHT" "$thin_pkg"
     fi

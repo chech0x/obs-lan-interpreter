@@ -46,7 +46,11 @@ class ThinSourceReceipt(unittest.TestCase):
                 crate.mkdir(parents=True)
                 (crate / "LICENSE").write_text("fixture crate license", encoding="utf-8")
 
-            with patch.object(release, "command", side_effect=lambda *args: outputs[args]), \
+            def fixture_command(argv, *, cwd):
+                self.assertEqual(cwd, release.ROOT)
+                return outputs[tuple(argv)]
+
+            with patch.object(release.subprocess, "check_output", side_effect=fixture_command), \
                  patch.object(release.subprocess, "call", return_value=0), \
                  patch.object(release.subprocess, "run", side_effect=fixture_vendor):
                 source = release.build(work, resources, libobs, simde)

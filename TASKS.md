@@ -2,7 +2,34 @@
 
 Corte: 12 de diciembre de 2026, 00:46 Chile. Requisitos y criterios: [SPEC.md](SPEC.md).
 
-## Prioridad actual
+## Prioridades nuevas · 14 de diciembre de 2026
+
+- [ ] **P1 · Completar el selector de Whisper en Windows x64, macOS Apple Silicon y macOS Intel.** Preparar un catálogo versionado con los pesos publicados por [OpenAI](https://github.com/openai/whisper#available-models-and-languages) en el formato de [whisper.cpp](https://github.com/ggml-org/whisper.cpp/blob/master/models/README.md). Usar el [repositorio de modelos GGML](https://huggingface.co/ggerganov/whisper.cpp/tree/main) como origen de los binarios. Incluir Tiny, Base, Small y Medium (multilingües y `.en`), Large v1/v2/v3 y Large v3 Turbo. No duplicar los alias `large` y `turbo`. Checho indicó conservar los dos cuantizados visibles en su instalación; el código empaquetado v0.0.4 contiene tres entradas Q5 (Small, Medium experimental y Large v3). Confirmar cuáles se ven en cada build y no quitar ninguno sin acordarlo.
+  - Agrupar multilingües, solo inglés y cuantizados; mostrar tamaño real y compatibilidad. Turbo puede transcribir para Argos, pero no debe aparecer como compatible con traducción directa por Whisper. Los `.en` son solo para audio en inglés.
+  - Generar un manifiesto revisado con versión, tamaño y SHA-256. No alimentar la interfaz con cualquier archivo de la lista remota. Mantener el selector usable sin Internet y validar descargas en segundo plano, cancelación, integridad, caché y carga en cada arquitectura.
+- [ ] **P2 · Proponer “Herramientas → OBS LAN Interpreter → Configuración general”.** Mover al nivel del plugin la selección/descarga del modelo, su estado y un botón con ícono de carpeta que abra la biblioteca de modelos en Finder o Explorador. Identificar el modelo activo y no ofrecer borrado automático. Proponer controles de inicio y detención de un único servidor, con estado visible y cierre al salir de OBS. Mantener en el filtro el idioma de esa fuente y las opciones propias del audio (por ejemplo palabras clave o detección de voz); definir cuáles quedan por fuente. Conservar los ajustes actuales al migrar y evitar un reinicio silencioso durante una transmisión.
+- [ ] **Diseño asociado a P2 · Varios filtros en distintas fuentes.** Propuesta inicial: un servidor y una fuente activa elegida explícitamente. Los filtros extra quedan visibles pero en espera; no iniciar otro servidor, duplicar modelos ni mezclar audios. Si se necesita combinar micrófonos, recomendar la mezcla desde la mesa o una fuente dedicada. Definir cambio de fuente, eliminación de la activa, cambios de escena y recuperación, conservando las URLs de radio y overlays. Validar la propuesta antes de implementar.
+
+- [ ] **Tarea extra · Adoptar el formato de instalación de OBS 33 en Windows (Interpreter y Tally).** Auditar el ZIP, los instaladores y el README contra la [guía oficial para desarrolladores](https://obsproject.com/kb/legacy-plugin-developer-info). En instalación normal, usar `%ProgramData%\obs-studio\plugins\<plugin>\<plugin>.dll`, con `data\` al lado; en portable, usar `<OBS>\plugins\<plugin>\` con la misma estructura. No usar `Program Files\obs-studio\obs-plugins\64bit` ni el subdirectorio legacy `bin\64bit` en instalaciones nuevas de OBS 33.
+  - Probar instalación limpia y actualización desde cada ubicación antigua: una sola copia cargada, sin indicador Legacy en OBS 33, recursos del plugin disponibles y ajustes intactos. Retirar solo archivos antiguos propios después de confirmar la copia nueva y contemplar reversión. Si OBS 32 sigue soportado en Windows, verificar y documentar su ruta por separado antes de quitarla. En macOS no hay cambio de ruta anunciado; para Linux la guía aún no da una ruta nueva.
+
+
+### Regla permanente de paridad de Interpreter
+
+Toda función de usuario que se agregue a macOS debe llegar a Windows en el mismo cambio, y viceversa. Compartir el filtro, los ajustes, su comportamiento y las pruebas; separar solo las integraciones del sistema que lo requieran, como Metal/CUDA, permisos y empaquetado. No ocultar una capacidad común solo por la plataforma; si hay una limitación real, explicarla en la interfaz y dejarla explícita en la matriz.
+
+- [ ] **Paridad de release, empezando por Silero.** Reconciliar la opción, el modelo ONNX y el estado del filtro en Windows x64, macOS Apple Silicon y macOS Intel. Probar cada ZIP/PKG extraído del mismo commit: el interruptor aparece, conserva el ajuste y, con audio de prueba, deja pasar voz y rechaza ruido cuando está activo sin tocar el audio original. Hacer que una diferencia de funciones comunes bloquee el release; no basta con compilar o cargar el módulo.
+
+- [ ] **Contrato y empaquetado por feature.** Un solo registro exige alcance por capacidad y motivo de cada exclusividad. El ZIP y los PKG seleccionan los mismos recursos compartidos y el validador de cada paquete rechaza archivos ausentes o pesos alterados. CI verifica ambos interruptores en OBS, no solo la carga. Pendiente: validar la matriz nativa Windows/Mac Apple Silicon/Mac Intel, confirmar uso efectivo de CPU/Metal/CUDA en los destinos que correspondan y probar Silero/Smart Turn activados con audio real. El ZIP estándar incluye el backend CUDA verificado sin redistribuir el Toolkit ni su controlador.
+
+- [x] **Pruebas · Separar implementación y dependencias.** El grabador ejecuta su escritura real con una dependencia de disco lento; Argos ejecuta su constructor, segmentación y reintentos reales con dobles de sus librerías; los recibos usan el empaquetador real con herramientas del sistema simuladas. Regla para nuevas contribuciones: prueba que demuestra el fallo primero, resultado verde después y no reemplazar el objeto bajo prueba.
+- [ ] **Pruebas · Ejecutar la matriz del producto y guardar la evidencia real por paquete.** Separar las simulaciones de transporte y presentación de la inferencia real. Validar controles, activación y motor efectivo con el artefacto exacto por plataforma. El recibo de publicación debe vincular el resultado observado al SHA del paquete, no dar por ejecutada una prueba por el nombre de su trabajo de CI.
+
+- [ ] **Aceleración por capacidad y paquete reproducible.** Mantener el cambio en esta misma rama. Un único ZIP por destino. Windows incluye siempre CUDA multiarquitectura: GitHub Actions y la máquina local ejecutan obs/build-windows-product.ps1, sin flags que cambien el payload. Verificar inferencia CUDA y respaldo CPU usando el mismo SHA-256; el runner sin GPU solo acredita CPU. En macOS Intel y Apple Silicon, calificar Metal con inferencia aislada y usar CPU si no se confirma. No cambiar binarios ni recursos después del empaquetado: ninguna instalación o publicación nueva se da por apta sin ejecutar el artefacto exacto y conservar su evidencia ligada a su SHA-256.
+
+Los apartados siguientes son la bitácora anterior del repositorio y conservan su fecha de corte.
+
+## Prioridad anterior (bitácora)
 
 | ID | Siguiente paso | Evidencia y límite actual |
 |---|---|---|
@@ -53,3 +80,8 @@ Al cerrar: anotar commit o ejecución, qué fue frío/caliente, cuál era el hos
 - [x] Validar en el laboratorio el dock del ZIP nativo de Windows y recuperar su radio con el mismo QR desde ese mismo ZIP.
 - [x] Repetir las pruebas del dock y recuperación en el runner Windows; pasaron las tres plataformas en [run 48925795903](https://github.com/chech0x/obs-lan-interpreter/actions/runs/48925795903).
 - [ ] Conectar la evidencia y el par instalador/fuentes al tag de release en un entorno protegido. El responsable autorizó publicar v0.0.1 sin hacer obligatorias las pruebas manuales; el tag mantiene obligatoria la validación automática nativa.
+
+## I/O no bloqueante – 16 de diciembre de 2026
+
+- [x] Separar los eventos de subtítulos y limitar la cola de Piper. Usar avisos de PCM y configuración fuera del hilo de transcripción. [Diseño y pruebas](docs/nonblocking-io.md).
+- [ ] Verificar el ZIP/PKG exacto en Windows x64, macOS Intel y Apple Silicon. Medir p50/p95 desde el fin de voz hasta el primer subtítulo visible y el primer sonido audible con distintos largos, carga y grabación activa. Conservar las pruebas de sentido, orden y ausencia de solapamiento.

@@ -66,7 +66,7 @@ function setCaption(id,label,language,value){
   $(id).textContent=value;
   $(id==='en'?'targetLabel':'sourceLabel').textContent=label+(languageName[language]?' · '+languageName[language]:'');
 }
-const modelNames={tiny:'Tiny',base:'Base',small:'Small',medium:'Medium','large-v3':'Large v3','small-q5_1':'Small Q5','medium-q5_0':'Medium Q5','large-v3-q5_0':'Large v3 Q5'};
+const modelNames=Object.freeze({"tiny":"Tiny","base":"Base","small":"Small","medium":"Medium","large-v1":"Large v1","large-v2":"Large v2","large-v3":"Large v3","large-v3-turbo":"Large v3 Turbo","tiny.en":"Tiny.en","base.en":"Base.en","small.en":"Small.en","medium.en":"Medium.en","small-q5_1":"Small Q5","medium-q5_0":"Medium Q5","large-v3-q5_0":"Large v3 Q5"});
 async function getModelStatus(){
   let label='Whisper: estado no disponible';
   try{
@@ -75,6 +75,8 @@ async function getModelStatus(){
     const {state,model}=await response.json();
     const name=modelNames[model]||'modelo';
     if(state==='ready')label='Whisper: '+name+' cargado';
+    if(state==='downloading')label='Whisper: descargando '+name+'…';
+    if(state==='validating')label='Whisper: verificando '+name+'…';
     if(state==='loading')label='Whisper: cargando '+name+'…';
     if(state==='error')label='Whisper: no se pudo cargar '+name;
     if(state==='starting')label='Whisper: iniciando…';

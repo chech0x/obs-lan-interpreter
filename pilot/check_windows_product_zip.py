@@ -114,18 +114,31 @@ def receive_packet(opener, endpoint, controls, index, engine, *, recovery_check=
                   flush=True)
 
 
-def run(feeder, module, data, work, state_root, ip, pcm, *, offline):
+def confirm_backend(model, expected):
+    if model.get("state") != "ready" or model.get("active") != "base":
+        return False
+    actual = model.get("backend") or "unconfirmed"
+    if actual != expected:
+        raise RuntimeError(f"Whisper expected {expected}, reported {actual}")
+    return True
+
+
+def run(feeder, module, data, work, state_root, ip, pcm, *, offline, expected_backend, force_cpu=False):
     require_idle(ip)
-    phase_name = "offline-warm" if offline else "cold"
+    phase_name = "offline-cpu-fallback" if force_cpu else ("offline-warm" if offline else "cold")
     controls = work / phase_name
     controls.mkdir()
     (controls/"windows-product-budget").touch()
+    if offline and not force_cpu:
+        (controls/"enable-late").touch()
     old = set(state_root.glob("native.*"))
     env = {k:v for k,v in os.environ.items() if not k.upper().startswith(("OBS_LAN_","ONLY_CI_"))
            and k.upper() not in {"HTTP_PROXY","HTTPS_PROXY","ALL_PROXY","NO_PROXY"}}
     env.update(LOCALAPPDATA=str(state_root.parent),HOME=str(state_root.parent),
                OBS_LAN_FIXTURE_REQUIRE_KEY="1",OBS_LAN_FIXTURE_MODEL="base",
                OBS_LAN_PILOT_TRACE="1")
+    if force_cpu:
+        env["OBS_LAN_WHISPER_GPU"] = "cpu"
     if offline:
         env.update(HTTP_PROXY=PROXY,HTTPS_PROXY=PROXY,ALL_PROXY=PROXY,NO_PROXY="")
     opener = build_opener(ProxyHandler({}))
@@ -167,8 +180,9 @@ def run(feeder, module, data, work, state_root, ip, pcm, *, offline):
             with patch.object(socket, "getaddrinfo", numeric_only):
                 with opener.open(origin+"/model?"+query,timeout=1) as r:
                     model=json.load(r)
-            return (url,origin,query) if model.get("state")=="ready" and model.get("active")=="base" else None
+            return (url,origin,query) if confirm_backend(model, expected_backend) else None
         url,base,query = wait("bootstrapped radio/model",ready,process,550 if not offline else 120)
+        print(f"{phase_name}: actual Whisper backend verified: {expected_backend}", flush=True)
         assert state(session/"runtime.json")=="ready"
         with opener.open(base+"/?"+query,timeout=2) as page:
             assert b"addEventListener('heartbeat',signal)" in page.read()
@@ -262,6 +276,8 @@ def run(feeder, module, data, work, state_root, ip, pcm, *, offline):
             print(f"{phase_name}: {engine}, verified English WAV {n} bytes",flush=True)
         assert process.wait(timeout=35)==0
         assert "0 mismatched block(s)" in log.read_text(errors="replace")
+        if offline and not force_cpu:
+            assert "OBS fixture: enabled filter after 14 seconds" in log.read_text(errors="replace")
         assert "OBS settings selected Argos ES to EN" in log.read_text(errors="replace")
         assert state(session/"radio.json")=="stopped"
         assert not any((session/n).exists() for n in ("listen-url","listen-ip","qr.png","qr-public.png","ready","argos-ready"))
@@ -292,6 +308,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     for name in ("zip","feeder","work"):
         parser.add_argument(name,type=Path)
+    parser.add_argument("--expect-whisper-backend", choices=("cpu", "cuda"), default="cpu")
     a=parser.parse_args()
     if os.name!="nt":
         raise SystemExit("Requires Windows x64")
@@ -322,11 +339,19 @@ def main():
     with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as route:
         route.connect(("192.0.2.1",9))
         ip=route.getsockname()[0]
-    run(a.feeder,module,data,a.work,state_root,ip,pcm,offline=False)
+    run(a.feeder,module,data,a.work,state_root,ip,pcm,offline=False,expected_backend=a.expect_whisper_backend)
     cold=fingerprint(state_root)
     assert len(cold)>=4 and any(n.startswith("argos-overlay") for n in cold), sorted(cold)
-    run(a.feeder,module,data,a.work,state_root,ip,pcm,offline=True)
+    run(a.feeder,module,data,a.work,state_root,ip,pcm,offline=True,expected_backend=a.expect_whisper_backend)
     assert fingerprint(state_root)==cold, "Offline-warm rebuilt the verified cache"
+    if a.expect_whisper_backend == "cuda":
+        run(a.feeder,module,data,a.work,state_root,ip,pcm,offline=True,expected_backend="cpu",force_cpu=True)
+        assert fingerprint(state_root)==cold, "CPU fallback rebuilt the verified cache"
+    client, = (state_root / "windows-runtime").glob("whisper-*/python/python.exe")
+    subprocess.run([sys.executable, "-B", str(Path(__file__).with_name("ci_extracted") / "stream_check.py"),
+                    "--runtime", str(data / "native-runtime"), "--python", str(client),
+                    "--cache", str(state_root), "--output", str(state_root / "stream-tiny-ci"),
+                    "--expect-backend", a.expect_whisper_backend], check=True, timeout=700)
     print("Exact Windows package cold and offline-proxy warm passed.",flush=True)
 
 

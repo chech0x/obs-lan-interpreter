@@ -39,7 +39,27 @@ def urls(ip, host, port, key):
     return Links(port, f"http://{host}.local:{port}/?key={key}", f"http://{ip}:{port}/?key={key}")
 
 
-def write_caption_links(directory, listener):
+def persisted_http_port(directory, default=PORT):
+    try:
+        data = json.loads((directory / "http-port.json").read_text(encoding="utf-8"))
+        port = data["port"]
+        if type(port) is int and 1 <= port <= 65535:
+            return port
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return default
+
+
+def save_http_port(directory, port):
+    pending = directory / "http-port.json.new"
+    try:
+        pending.write_text(json.dumps({"port": port}), encoding="utf-8")
+        pending.replace(directory / "http-port.json")
+    finally:
+        pending.unlink(missing_ok=True)
+
+
+def write_caption_links(directory, listener, local_listener=None):
     """Only the OBS-run private directory gets the authenticated link."""
     origin, separator, query = listener.partition("/?key=")
     if not separator or not re.fullmatch(r"[0-9a-f]{32}", query):
@@ -48,10 +68,20 @@ def write_caption_links(directory, listener):
     ipaddress.IPv4Address(location.hostname)
     if location.scheme != "http" or location.username or location.password or not location.port or location.path:
         raise ValueError("Invalid local listener origin")
+    origins = {"origin": origin, "query": "key=" + query}
+    if local_listener is not None:
+        local_origin, sep, local_key = local_listener.partition("/?key=")
+        local = urllib.parse.urlsplit(local_origin)
+        if (not sep or local_key != query or local.scheme != "http" or
+            local.port != location.port or local.path or local.username or local.password or
+            re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.local:[0-9]+",
+                         local.netloc) is None):
+            raise ValueError("Invalid mDNS listener origin")
+        origins["mdns_origin"] = local_origin
     temporary = directory / "settings.json.captions.new"
     fd = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as target:
-        json.dump({"origin": origin, "query": "key=" + query}, target)
+        json.dump(origins, target)
     temporary.replace(directory / "settings.json.captions")
 
 def keyless_radio(directory):
@@ -99,8 +129,14 @@ class ProbePolicy:
 
 
 def run(directory, host, ip, key, argos, pilot, python, worker, models, voice,
-        owner_gone, launch, check, stop, write_qr, show_qr, delay, *, policy=ProbePolicy(), argos_dynamic=False, pcm_wav=False, external_links=None, pcm_port=None, announce=True, panel_links=True, register_service=None):
-    links = external_links or urls(ip, host, PORT, key)
+        owner_gone, launch, check, stop, write_qr, show_qr, delay, *, policy=ProbePolicy(), argos_dynamic=False, pcm_wav=False, external_links=None, pcm_port=None, announce=True, panel_links=True, register_service=None, state_dir=None):
+    default = external_links.port if external_links else PORT
+    port = persisted_http_port(state_dir, default) if state_dir is not None else default
+    if external_links:
+        links = Links(port, re.sub(r":\d+(/\?key=)", f":{port}\\1", external_links.local),
+                      re.sub(r":\d+(/\?key=)", f":{port}\\1", external_links.ip))
+    else:
+        links = urls(ip, host, port, key)
     env = configuration(directory, key, argos)
     if pcm_port is not None:
         env["OBS_LAN_PILOT_PCM_PORT"] = str(pcm_port)
@@ -157,6 +193,8 @@ def run(directory, host, ip, key, argos, pilot, python, worker, models, voice,
                 break
             if responsive:
                 if not session_established:
+                    if state_dir is not None:
+                        save_http_port(state_dir, links.port)
                     if announce:
                         if register_service is None:
                             bonjour = launch([DNS, "-R", "OBS LAN Interpreter", "_http._tcp", "local",
@@ -175,7 +213,7 @@ def run(directory, host, ip, key, argos, pilot, python, worker, models, voice,
                             pending.replace(directory / name)
                         write_qr(listener.partition("?")[0], directory / "qr-public.png")
                     with contextlib.suppress(OSError, ValueError):
-                        write_caption_links(directory, links.ip)
+                        write_caption_links(directory, links.ip, links.local if unregister is not None else None)
                     session_established = True
                 status(directory, "ready")
                 failed = stable = 0
@@ -357,7 +395,7 @@ def live(args):
                 Path(__file__).with_name("worker_macos.py"), models,
                 voice, stop.is_set, launch, local_transport_check,
                 stop_child, lambda url, path: qrcode.make(url).save(path), open_image, stop.wait,
-                argos_dynamic=True, pcm_wav=True)
+                argos_dynamic=True, pcm_wav=True, state_dir=state)
         finally:
             stop.set()
             if monitor is not None:
