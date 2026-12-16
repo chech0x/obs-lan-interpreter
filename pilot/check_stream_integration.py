@@ -9,6 +9,74 @@ def free_port():
         return s.getsockname()[1]
 
 
+class PcmFeeder:
+    """Send queued speech and 20 ms silence continuously on one PCM socket."""
+
+    def __init__(self, sock):
+        self.sock = sock
+        self.jobs = queue.Queue(maxsize=1)
+        self.stopping = threading.Event()
+        self.error = None
+        self.thread = threading.Thread(target=self._run, name="fixture-pcm")
+        self.thread.start()
+
+    def _run(self):
+        deadline = time.monotonic()
+        job = None
+        last_speech_sent = None
+        try:
+            while not self.stopping.is_set():
+                if job is None:
+                    try:
+                        blocks, done, result = self.jobs.get_nowait()
+                        job = (iter(blocks), done, result)
+                    except queue.Empty:
+                        pass
+                block = bytes(3840)
+                speech = False
+                if job is not None:
+                    try:
+                        block = next(job[0])
+                        speech = True
+                    except StopIteration:
+                        job[2].append(last_speech_sent)
+                        job[1].set()
+                        job = None
+                self.sock.sendall(block)
+                if speech:
+                    last_speech_sent = time.monotonic()
+                deadline += .020
+                self.stopping.wait(max(0, deadline - time.monotonic()))
+        except OSError as error:
+            self.error = error
+        finally:
+            if job is not None:
+                job[1].set()
+
+    def check(self):
+        if self.error is not None:
+            raise self.error
+
+    def send_blocks(self, blocks):
+        self.check()
+        done = threading.Event()
+        result = []
+        self.jobs.put_nowait((blocks, done, result))
+        while not done.wait(.05):
+            self.check()
+        self.check()
+        if not result:
+            raise RuntimeError("PCM feeder stopped before completing speech")
+        return result[0]
+
+    def close(self):
+        self.stopping.set()
+        self.thread.join(timeout=6)
+        if self.thread.is_alive():
+            raise TimeoutError("PCM feeder did not stop")
+        self.check()
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument('--runtime', type=Path, required=True)
@@ -17,6 +85,7 @@ def main():
     p.add_argument('--models', type=Path, required=True)
     p.add_argument('--model', default='large-v3-turbo')
     p.add_argument('--expect-backend', choices=('cuda','metal','cpu'), default='cuda')
+    p.add_argument('--consumer-delay', type=float, default=0)
     p.add_argument('--short', type=Path, required=True)
     p.add_argument('--long', type=Path, required=True)
     p.add_argument('--output', type=Path, required=True)
@@ -89,22 +158,29 @@ def main():
             active=[i for i,x in enumerate(samples) if abs(x)>100]
             clips.append((name,samples[active[0]:active[-1]+1]))
         with socket.create_connection(('127.0.0.1',ports[1]),timeout=5) as pcm:
+          feeder = PcmFeeder(pcm)
+          try:
             for name,clip in clips:
                 while not events.empty(): events.get_nowait()
                 expanded=[x/32768 for x in clip for _ in range(3)]
                 expanded += [0.0]*((-len(expanded))%960)
                 blocks=[struct.pack('<960f',*expanded[i:i+960]) for i in range(0,len(expanded),960)]
-                tick=time.monotonic()
-                for block in blocks:
-                    pcm.sendall(block);tick+=.020;time.sleep(max(0,tick-time.monotonic()))
-                end=time.monotonic()
+                end = feeder.send_blocks(blocks)
                 for _ in range(65):
-                    pcm.sendall(bytes(3840));tick+=.020;time.sleep(max(0,tick-time.monotonic()))
+                    time.sleep(.020)
+                    feeder.check()
+                if name == 'short' and a.consumer_delay:
+                    time.sleep(a.consumer_delay)
+                    feeder.check()
                 found={}
                 early=[]
                 deadline=time.monotonic()+90
                 while len(found)<3 and time.monotonic()<deadline:
-                    kind,at,payload=events.get(timeout=max(.1,deadline-time.monotonic()))
+                    feeder.check()
+                    try:
+                        kind,at,payload=events.get(timeout=min(.1, max(0, deadline-time.monotonic())))
+                    except queue.Empty:
+                        continue
                     if at < end:
                         early.append(kind)
                         continue
@@ -122,6 +198,9 @@ def main():
                 assert len(found)==3,found
                 print(name,json.dumps({'after_end_ms':found,'events_before_end':early}),flush=True)
                 time.sleep(1)
+                feeder.check()
+          finally:
+            feeder.close()
         silero=json.loads((session/'worker-status.json').read_text())
         smart=json.loads((session/'smart-turn.json').read_text())
         assert silero.get('silero')=='active', silero

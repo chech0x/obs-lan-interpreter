@@ -15,6 +15,8 @@ def main():
     parser.add_argument('--expect-backend', required=True, choices=('cpu', 'cuda', 'metal'))
     args = parser.parse_args()
     runtime, python, cache, output = (getattr(args, name).resolve() for name in ('runtime', 'python', 'cache', 'output'))
+    subprocess.run([sys.executable, '-B', '-m', 'unittest', 'discover', '-s', str(ROOT / 'pilot'),
+                    '-p', 'test_pcm_feeder.py'], check=True, timeout=20, cwd=ROOT)
     models = cache / 'models'
     models.mkdir(exist_ok=True)
     script = ("import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); "
