@@ -127,6 +127,8 @@ def exercise(exe, pkg_plugin, scratch, voice, weights, *, mode="bundled", argos=
     previous = set(state.glob("native.*"))
     controls = scratch / ("controls-" + mode)
     controls.mkdir(mode=0o700)
+    if mode == "thin-warm":
+        (controls / "enable-late").touch()
     pcm_path = controls / "audio.f32"
     with wave.open(str(source.parent / "fixtures/synthetic-es.wav"), "rb") as fixture:
         assert fixture.getsampwidth() == 2 and fixture.getnchannels() == 1
@@ -303,6 +305,8 @@ def exercise(exe, pkg_plugin, scratch, voice, weights, *, mode="bundled", argos=
                 check_packet(2, engine="argos" if argos else "whisper")
                 report = require_feeder_shutdown(owner, fixture_log, mode)
                 assert "0 mismatched block(s)" in report and "OBS original verified:" in report
+                if mode == "thin-warm":
+                    assert "OBS fixture: enabled filter after 14 seconds" in report
                 if argos:
                     assert "OBS settings selected Argos ES to EN" in report
                 for name in ("ready", "qr.png", "qr-public.png", "listen-url", "settings.json.captions"):
@@ -312,6 +316,11 @@ def exercise(exe, pkg_plugin, scratch, voice, weights, *, mode="bundled", argos=
                 until("Owned radio or speech process survived OBS closure", lambda: all(map(gone,pids)), seconds=10)
                 until("Listener survived OBS closure", lambda: listen_closed(http) and listen_closed(pcm), seconds=5)
                 assert not (run/"radio-3").exists()
+                if mode == "thin-warm" and argos:
+                    subprocess.run([sys.executable, "-B", str(source / "stream_check.py"),
+                                    "--runtime", str(resources / "native-runtime"), "--python", str(python),
+                                    "--cache", str(state), "--output", str(state / "stream-tiny-ci"),
+                                    "--expect-backend", "cpu"], check=True, timeout=700)
                 print("Same keyed and keyless QR/address, overlays available, model control authenticated, original PCM intact, all owned children exited.", flush=True)
             except Exception:
                 for path in (fixture_log, *state.glob("native.*/native.log"),

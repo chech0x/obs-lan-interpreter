@@ -129,6 +129,8 @@ def run(feeder, module, data, work, state_root, ip, pcm, *, offline, expected_ba
     controls = work / phase_name
     controls.mkdir()
     (controls/"windows-product-budget").touch()
+    if offline and not force_cpu:
+        (controls/"enable-late").touch()
     old = set(state_root.glob("native.*"))
     env = {k:v for k,v in os.environ.items() if not k.upper().startswith(("OBS_LAN_","ONLY_CI_"))
            and k.upper() not in {"HTTP_PROXY","HTTPS_PROXY","ALL_PROXY","NO_PROXY"}}
@@ -274,6 +276,8 @@ def run(feeder, module, data, work, state_root, ip, pcm, *, offline, expected_ba
             print(f"{phase_name}: {engine}, verified English WAV {n} bytes",flush=True)
         assert process.wait(timeout=35)==0
         assert "0 mismatched block(s)" in log.read_text(errors="replace")
+        if offline and not force_cpu:
+            assert "OBS fixture: enabled filter after 14 seconds" in log.read_text(errors="replace")
         assert "OBS settings selected Argos ES to EN" in log.read_text(errors="replace")
         assert state(session/"radio.json")=="stopped"
         assert not any((session/n).exists() for n in ("listen-url","listen-ip","qr.png","qr-public.png","ready","argos-ready"))
@@ -343,6 +347,11 @@ def main():
     if a.expect_whisper_backend == "cuda":
         run(a.feeder,module,data,a.work,state_root,ip,pcm,offline=True,expected_backend="cpu",force_cpu=True)
         assert fingerprint(state_root)==cold, "CPU fallback rebuilt the verified cache"
+    client, = (state_root / "windows-runtime").glob("whisper-*/python/python.exe")
+    subprocess.run([sys.executable, "-B", str(Path(__file__).with_name("ci_extracted") / "stream_check.py"),
+                    "--runtime", str(data / "native-runtime"), "--python", str(client),
+                    "--cache", str(state_root), "--output", str(state_root / "stream-tiny-ci"),
+                    "--expect-backend", a.expect_whisper_backend], check=True, timeout=700)
     print("Exact Windows package cold and offline-proxy warm passed.",flush=True)
 
 

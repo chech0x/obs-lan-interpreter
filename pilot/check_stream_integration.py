@@ -29,8 +29,11 @@ def main():
     (session/'argos-ready').touch()
     site = next((a.cache/'argos-overlay').glob('*/site'))
     (session/'argos-overlay').write_text(str(site.resolve()), encoding='utf8')
-    ports = [free_port(), free_port()]
-    assert ports[0] != ports[1] and all(x not in (8765,8766) for x in ports)
+    ports = []
+    while len(ports) < 2:
+        candidate = free_port()
+        if candidate not in (8765, 8766) and candidate not in ports:
+            ports.append(candidate)
     env = dict(os.environ, OBS_LAN_PILOT_KEY='a'*32, OBS_LAN_PILOT_SETTINGS=str(settings),
         OBS_LAN_PILOT_PCM_PORT=str(ports[1]), OBS_LAN_PILOT_MODEL_STATE=str(session/'model.json'),
         OBS_LAN_MAC_PCM_WAV='1', OBS_LAN_PILOT_TRACE='1', OBS_LAN_MAC_ARGOS=str(a.cache/'argos-v1/argos-es-en-1.9'),
@@ -43,6 +46,7 @@ def main():
     with (session/'pilot.log').open('wb') as log:
       child = subprocess.Popen([str(x) for x in args], env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
       connections=[]
+      threads=[]
       try:
         deadline=time.monotonic()+150
         while time.monotonic()<deadline:
@@ -71,7 +75,9 @@ def main():
                             if kind == 'audio': audio_ids.append(event_id)
                             events.put((kind,time.monotonic(),json.loads(line[6:])))
                 except (OSError,ValueError): pass
-            threading.Thread(target=consume,daemon=True).start()
+            thread = threading.Thread(target=consume, daemon=True)
+            threads.append(thread)
+            thread.start()
         clips=[]
         for name, source_path in [('short', a.short), ('long', a.long)]:
             with wave.open(str(source_path),'rb') as w:
@@ -123,7 +129,12 @@ def main():
         assert len(audio_ids)>=2 and all(b==a+1 for a,b in zip(audio_ids,audio_ids[1:])), audio_ids
         print('silero',silero['silero'],'smart-turn',smart['state'],'audio sequences',audio_ids,flush=True)
       finally:
-        for c in connections: c.close()
-        if child.poll() is None: child.terminate();child.wait(timeout=8)
+        if child.poll() is None:
+            child.terminate()
+            child.wait(timeout=8)
+        for c in connections:
+            c.close()
+        for thread in threads:
+            thread.join(timeout=2)
 
 if __name__=='__main__': main()

@@ -150,14 +150,17 @@ int main(int argc,char **argv){
         obs_data_set_string(config,"keywords","ENFA, familia");
         obs_source_update(filter,config);obs_data_release(config);
     }
-#if defined(_WIN32) && !defined(OBS_LAN_FIXTURE_STAGED_FEED)
+#ifdef OBS_LAN_FIXTURE_STAGED_FEED
+    const bool enable_late = fixture_marker(argv[4], "enable-late");
+#elif defined(_WIN32)
     const bool enable_late = getenv("OBS_LAN_FIXTURE_ENABLE_LATE") != NULL;
-    if (enable_late) obs_source_set_enabled(filter, false);
+#else
+    const bool enable_late = false;
 #endif
+    if (enable_late) obs_source_set_enabled(filter, false);
     obs_source_filter_add(src,filter);obs_source_add_audio_capture_callback(src,verify,NULL);
     uint64_t nframes=0;
     unsigned differences=0;
-#if defined(_WIN32) && !defined(OBS_LAN_FIXTURE_STAGED_FEED)
     if (enable_late) {
         float quiet[480] = {0};
         uint64_t start = os_gettime_ns();
@@ -170,7 +173,6 @@ int main(int argc,char **argv){
         puts("OBS fixture: enabled filter after 14 seconds");
         fflush(stdout);
     }
-#endif
     unsigned repeats = 1;
 #ifdef OBS_LAN_FIXTURE_STAGED_FEED
     repeats = 2;
