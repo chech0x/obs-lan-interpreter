@@ -42,7 +42,7 @@ def main():
         a.runtime/'scripts/worker_macos.py', '--models', a.models,
         '--voice', a.cache/'voice-ljspeech/en_US-ljspeech-medium.onnx']
     events = queue.Queue()
-    audio_ids = []
+    event_ids = {'original': [], 'translated': [], 'audio': []}
     with (session/'pilot.log').open('wb') as log:
       child = subprocess.Popen([str(x) for x in args], env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
       connections=[]
@@ -72,7 +72,7 @@ def main():
                         if line.startswith('id: '): event_id=int(line[4:])
                         elif line.startswith('event: '): tag=line[7:]
                         elif line.startswith('data: ') and tag in ('caption','audio'):
-                            if kind == 'audio': audio_ids.append(event_id)
+                            event_ids[kind].append(event_id)
                             events.put((kind,time.monotonic(),json.loads(line[6:])))
                 except (OSError,ValueError): pass
             thread = threading.Thread(target=consume, daemon=True)
@@ -126,8 +126,10 @@ def main():
         smart=json.loads((session/'smart-turn.json').read_text())
         assert silero.get('silero')=='active', silero
         assert smart.get('state')=='ready', smart
-        assert len(audio_ids)>=2 and all(b==a+1 for a,b in zip(audio_ids,audio_ids[1:])), audio_ids
-        print('silero',silero['silero'],'smart-turn',smart['state'],'audio sequences',audio_ids,flush=True)
+        for kind, ids in event_ids.items():
+            assert len(ids) >= 2 and all(isinstance(value, int) for value in ids), (kind, ids)
+            assert all(b == a + 1 for a, b in zip(ids, ids[1:])), (kind, ids)
+        print('silero', silero['silero'], 'smart-turn', smart['state'], 'sequences', event_ids, flush=True)
       finally:
         if child.poll() is None:
             child.terminate()
