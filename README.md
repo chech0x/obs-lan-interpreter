@@ -26,6 +26,8 @@ ZIP terminado en `windows-x64.zip`.
 
 Cierra OBS, extrae el ZIP x64 y copia la carpeta `obs-lan-interpreter` incluida bajo `plugins` a `%ProgramData%\obs-studio\plugins` (normal) o `plugins` dentro del OBS portable. Usa una versión compatible de OBS 33.
 
+El mismo ZIP incorpora el backend de Whisper para CPU y la extensión CUDA para GPU NVIDIA compatibles. Para usar CUDA, el equipo debe tener un controlador NVIDIA compatible y las bibliotecas CUDA 12 `cudart64_12.dll`, `cublas64_12.dll` y `cublasLt64_12.dll` instaladas en una ubicación reconocida. Si no están disponibles o la GPU no es compatible, Interpreter usa CPU. El panel muestra el backend activo. Consulta los [requisitos de aceleración](docs/windows-thin.md#aceleración-de-whisper).
+
 ### Mac Apple Silicon
 
 PKG terminado en `macos-arm64.pkg`.
